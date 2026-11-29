@@ -64,6 +64,8 @@
   }
   let cam = spawnCam();
   let drivePose = { x: PARK.x, z: PARK.z, yaw: PARK.yaw };
+  let driveOrbit = 0;
+  let drivePitch = 0;
   let driving = false;
   let bladeDown = false;
   let strips = [];
@@ -401,6 +403,8 @@
     }
     driving = true;
     bladeDown = false;
+    driveOrbit = 0;
+    drivePitch = 0;
     drivePose.x = Math.max(SLOPE_RECT.x0 + 1, Math.min(SLOPE_RECT.x1 - 1, PARK.x));
     drivePose.z = SLOPE_RECT.z1 - 0.3;
     drivePose.yaw = 0;
@@ -1075,6 +1079,8 @@
         x: drivePose.x,
         z: drivePose.z,
         yaw: drivePose.yaw,
+        orbit: driveOrbit,
+        camPitch: drivePitch,
         y: groundY(drivePose.x, drivePose.z),
         bladeDown: bladeDown,
       };
@@ -1289,8 +1295,10 @@
     if (document.pointerLockElement !== canvas) return;
     if (!playing) return;
     const sens = lookSens;
-    if (driving) drivePose.yaw -= e.movementX * sens;
-    else {
+    if (driving) {
+      driveOrbit -= e.movementX * sens;
+      drivePitch = Math.max(-1.05, Math.min(1.05, drivePitch - e.movementY * sens));
+    } else {
       cam.yaw -= e.movementX * sens;
       cam.pitch = Math.max(-1.15, Math.min(1.15, cam.pitch - e.movementY * sens));
     }

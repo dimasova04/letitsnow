@@ -718,6 +718,14 @@
       scene.fog.near = 55;
       scene.fog.far = 240;
     });
+    loadResort("mountain_range.glb", function (model) {
+      if (!model) return;
+      scene.add(model);
+      fallbackPeaks.visible = false;
+      camera.far = 640;
+      camera.updateProjectionMatrix();
+      scene.fog.far = 460;
+    });
     loadResort("slope_groomed_full.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
@@ -892,8 +900,10 @@
         // (та же конвенция, что у FPS-камеры).
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
         const gy = typeof drive.y === "number" ? drive.y : 0;
-        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-        look.set(drive.x - fx * 11, gy + 5.6, drive.z - fz * 11);
+        const orbit = yaw + (typeof drive.orbit === "number" ? drive.orbit : 0);
+        const camPitch = typeof drive.camPitch === "number" ? drive.camPitch : 0;
+        const height = Math.max(1.2, 4.25 - Math.sin(camPitch) * 6);
+        look.set(drive.x + Math.sin(orbit) * 11, gy + 1.35 + height, drive.z + Math.cos(orbit) * 11);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
         else chasePos.lerp(look, 1 - Math.exp(-0.016 * 7));
         camera.position.copy(chasePos);
