@@ -48,12 +48,12 @@
   const WALK = 3.4;
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
   const TABLE = { x: -1.55, z: 2.35 };
-  const COMPUTER = { x: -2.15, z: 5.2 };
+  const COMPUTER = { x: -2.15, z: 5.45 };
   const LIFT_POS = { x: 1.6, z: -7 };
   const SLOPE_RECT = { x0: -15, x1: 15, z0: -48, z1: -4 };
   function spawnCam() {
     if (state.intro && !state.intro.done) {
-      return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
+      return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: -Math.PI / 2, pitch: -0.04 };
     }
     return { x: 2.55, y: EYE, z: 5.05, yaw: 0, pitch: -0.04 };
   }
@@ -981,12 +981,12 @@
         if (leftHeld()) strafe -= 1;
         if (fwd || strafe) {
           const len = Math.hypot(fwd, strafe) || 1;
-          // Same look as the camera: yaw is rotation.y, order YXZ.
-          // W follows (-sin yaw, -cos yaw). D is to the right.
-          const fx = -Math.sin(cam.yaw);
+          // Camera is rotation.y = yaw, order YXZ. Its look is local -Z:
+          // (sin yaw, -cos yaw). D is camera-right (cos yaw, sin yaw).
+          const fx = Math.sin(cam.yaw);
           const fz = -Math.cos(cam.yaw);
           const rx = Math.cos(cam.yaw);
-          const rz = -Math.sin(cam.yaw);
+          const rz = Math.sin(cam.yaw);
           const dist = WALK * dt;
           const nx = cam.x + (fx * fwd + rx * strafe) / len * dist;
           const nz = cam.z + (fz * fwd + rz * strafe) / len * dist;
@@ -1092,8 +1092,8 @@
     const sens = 0.0022;
     if (driving) drivePose.yaw -= e.movementX * sens;
     else {
-      cam.yaw -= e.movementX * sens;
-      cam.pitch = Math.max(-1.15, Math.min(1.15, cam.pitch - e.movementY * sens));
+      cam.yaw += e.movementX * sens;
+      cam.pitch = Math.max(-1.15, Math.min(1.15, cam.pitch + e.movementY * sens));
     }
   });
 
