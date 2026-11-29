@@ -55,6 +55,10 @@ def export_collection(coll_name, filename, neutral=True, temporarily_link=False)
     coll = bpy.data.collections[coll_name]
     if temporarily_link and coll.name not in bpy.context.scene.collection.children:
         bpy.context.scene.collection.children.link(coll)
+    # Скрытые библиотечные коллекции временно показываем: иначе GLB будет пустым.
+    old_coll_flags = (coll.hide_viewport, coll.hide_render)
+    coll.hide_viewport = False
+    coll.hide_render = False
     root = coll.objects.get(coll_name + "_root")
     old_transform = None
     if root and neutral:
@@ -72,10 +76,12 @@ def export_collection(coll_name, filename, neutral=True, temporarily_link=False)
             bpy.ops.object.convert(target='MESH')
     objects = list(coll.all_objects)
     export_named(objects, filename)
+    assert os.path.getsize(os.path.join(OUT, filename)) > 132, (filename, "empty GLB")
     if root and old_transform:
         root.location = old_transform[0]
         root.rotation_euler = old_transform[1]
         root.scale = old_transform[2]
+    coll.hide_viewport, coll.hide_render = old_coll_flags
     if temporarily_link and coll.name in bpy.context.scene.collection.children:
         bpy.context.scene.collection.children.unlink(coll)
 
@@ -88,10 +94,21 @@ for coll_name, filename in [
     ("garage", "garage.glb"),
     ("rack", "rack_five_colors.glb"),
     ("board_rack", "snowboard_rack.glb"),
+    ("order_table", "order_table.glb"),
+    ("delivery_box", "delivery_box.glb"),
+    ("rest_room", "rest_room.glb"),
     ("lift_shaiba", "lift_shaiba.glb"),
     ("lift_shvabra", "lift_shvabra.glb"),
     ("lift_chairs", "lift_chairs.glb"),
     ("lift_gondola", "lift_gondola.glb"),
+]:
+    export_collection(coll_name, filename)
+
+# Отдельные ассеты для Cursor: коллекции скрыты в сцене, но экспортируются как есть.
+for coll_name, filename in [
+    ("bed", "bed.glb"),
+    ("computer_desk", "computer_desk.glb"),
+    ("award_cabinet", "award_cabinet.glb"),
 ]:
     export_collection(coll_name, filename)
 

@@ -105,7 +105,9 @@
     const fallbackPeaks = new THREE.Group();
     const fallbackPines = new THREE.Group();
     const fallbackRacks = new THREE.Group();
-    scene.add(fallbackGround, fallbackShop, fallbackPeaks, fallbackPines, fallbackRacks);
+    const fallbackPorch = new THREE.Group();
+    const fallbackTable = new THREE.Group();
+    scene.add(fallbackGround, fallbackShop, fallbackPeaks, fallbackPines, fallbackRacks, fallbackPorch, fallbackTable);
     let meshParent = fallbackGround;
 
     const slopePad = addBox(0, -0.05, -18, 80, 0.1, 70, slopeMat, false);
@@ -128,12 +130,14 @@
     mullion(1.1, 1.65, 0.08, 0.05, 1.62, 0.08);
     mullion(-1.49, 1.65, 0.08, 1.42, 0.06, 0.08);
     mullion(1.49, 1.65, 0.08, 1.42, 0.06, 0.08);
-    meshParent = scene;
+    meshParent = fallbackPorch;
     // Крыльцо перед этой дверью: настил и коробка проёма, без нового света.
+    // Те же размеры несёт shop.glb (узлы porch_*), дубли не показываем.
     addBox(0, 0.08, -0.85, 2.5, 0.12, 1.7, counterMat, true);
     addBox(-0.86, 1.15, -0.12, 0.14, 2.3, 0.16, wallMat, true);
     addBox(0.86, 1.15, -0.12, 0.14, 2.3, 0.16, wallMat, true);
     addBox(0, 2.22, -0.12, 1.86, 0.14, 0.16, wallMat, true);
+    meshParent = scene;
 
     meshParent = fallbackShop;
     for (let i = -3; i <= 3; i++) {
@@ -174,9 +178,12 @@
 
     // Стол для коробок с заказами (SYNC.md «Обучение»): у общей лыжной
     // стойки. Координаты — из контракта; механика шлёт те же x/z в opts.boxes.
+    // Полноценный стол — order_table.glb; это процедурный фолбэк (дубль).
     const TABLE_POS = { x: -1.55, z: 2.35 };
+    meshParent = fallbackTable;
     addBox(TABLE_POS.x, 0.36, TABLE_POS.z, 0.9, 0.72, 0.5, mat(0x4a2c1c), true);
     addBox(TABLE_POS.x, 0.75, TABLE_POS.z, 1.0, 0.06, 0.6, counterMat, true);
+    meshParent = scene;
 
     // Компьютер вместо планшета (SYNC.md «Обучение»): столик у задней стены
     // в той точке, где механика ловит E/Tab. Заказы и найм — только здесь.
@@ -587,21 +594,35 @@
     // на столе в два яруса; x/z в списке одинаковые (якорь стола), раскладку
     // по столу графика делает сама.
     const orderBoxes = [];
+    let orderBoxTpl = null; // delivery_box.glb; лента красится в цвет пары.
     function makeOrderBox() {
       const g = new THREE.Group();
-      const cardboard = mat(0xb98a56, { roughness: 0.85 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.22), cardboard);
-      body.position.y = 0.1;
-      body.castShadow = true;
-      g.add(body);
-      const tapeH = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.05, 0.23), mat(0xf4f0e6, { roughness: 0.6 }));
-      tapeH.position.y = 0.1;
-      g.add(tapeH);
-      const tapeV = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.205, 0.23), mat(0xf4f0e6, { roughness: 0.6 }));
-      tapeV.position.y = 0.1;
-      g.add(tapeV);
-      g.userData.tapeH = tapeH;
-      g.userData.tapeV = tapeV;
+      if (orderBoxTpl) {
+        const m = orderBoxTpl.clone(true);
+        m.scale.setScalar(0.5); // коробка 0.58×0.42 → ячейка 0.29 и ярус 0.21
+        g.add(m);
+        g.userData.tapes = [];
+        m.traverse(function (o) {
+          if (o.isMesh && o.material && /boxtape/i.test(o.material.name)) {
+            o.material = o.material.clone(); // цвет ленты свой у каждой копии
+            g.userData.tapes.push(o);
+          }
+        });
+      } else {
+        const cardboard = mat(0xb98a56, { roughness: 0.85 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.22), cardboard);
+        body.position.y = 0.1;
+        body.castShadow = true;
+        g.add(body);
+        const tapeH = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.05, 0.23), mat(0xf4f0e6, { roughness: 0.6 }));
+        tapeH.position.y = 0.1;
+        g.add(tapeH);
+        const tapeV = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.205, 0.23), mat(0xf4f0e6, { roughness: 0.6 }));
+        tapeV.position.y = 0.1;
+        g.add(tapeV);
+        g.userData.tapeH = tapeH;
+        g.userData.tapeV = tapeV;
+      }
       g.visible = false;
       scene.add(g);
       return g;
@@ -615,8 +636,11 @@
         const it = list[i] || {};
         b.visible = true;
         const col = typeof it.color === "number" ? it.color : 0xf4f0e6;
-        b.userData.tapeH.material.color.setHex(col);
-        b.userData.tapeV.material.color.setHex(col);
+        if (b.userData.tapes) b.userData.tapes.forEach(function (t) { t.material.color.setHex(col); });
+        else {
+          b.userData.tapeH.material.color.setHex(col);
+          b.userData.tapeV.material.color.setHex(col);
+        }
         const col3 = i % 3, row = Math.floor(i / 3) % 2, layer = Math.floor(i / 6);
         b.position.set(
           TABLE_POS.x - 0.32 + col3 * 0.32,
@@ -726,12 +750,26 @@
       model.rotation.y = Math.PI / 2;
       scene.add(model);
       fallbackRacks.visible = false;
+      // Общее табло держится над GLB-стойкой (фолбэк-стойка стоит у стены).
+      rackPanel.position.set(-2.55, 2.25, 2.4);
     });
     loadResort("snowboard_rack.glb", function (model) {
       if (!model) return;
       model.position.set(2.55, 0, 4.55);
       model.rotation.y = -Math.PI / 2;
       scene.add(model);
+      boardPanel.position.set(2.55, 1.8, 4.55);
+    });
+    loadResort("order_table.glb", function (model) {
+      if (!model) return;
+      model.position.set(TABLE_POS.x, 0, TABLE_POS.z);
+      scene.add(model);
+      fallbackTable.visible = false;
+    });
+    loadResort("delivery_box.glb", function (model) {
+      if (!model) return; // фолбэк: процедурные коробки с лентой
+      orderBoxTpl = model;
+      while (orderBoxes.length) scene.remove(orderBoxes.pop());
     });
     loadResort("lift_shaiba.glb", function (model) {
       if (!model) return;

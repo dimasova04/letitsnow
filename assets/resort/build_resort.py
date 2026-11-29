@@ -279,8 +279,12 @@ def build_shop():
     box("wall_back", (0, -D / 2, H / 2), (W, 0.2, H), wood, root)
     box("wall_left", (-W / 2, 0, H / 2), (0.2, D, H), wood, root)
     box("wall_right", (W / 2, 0, H / 2), (0.2, D, H), wood, root)
-    # Окно во всю переднюю стену: рама + стекло, смотрит вверх на склон
-    box("front_low", (0, D / 2, 0.45), (W, 0.2, 0.9), wood, root)
+    # Окно во всю переднюю стену: рама + стекло, смотрит вверх на склон.
+    # В нижнем брусе — проём под окном (x -0.78..0.78): коллизия механики
+    # пускает игрока при |x| <= 0.7, косяки тамбура стоят на x = ±0.86.
+    seg_w = W / 2 - 0.78
+    box("front_low_l", (-(0.78 + seg_w / 2), D / 2, 0.45), (seg_w, 0.2, 0.9), wood, root)
+    box("front_low_r", (0.78 + seg_w / 2, D / 2, 0.45), (seg_w, 0.2, 0.9), wood, root)
     box("front_top", (0, D / 2, H - 0.25), (W, 0.2, 0.5), wood, root)
     box("window", (0, D / 2, 1.85), (W - 0.6, 0.06, 1.8), shopGlass, root, 0.01)
     for i in range(5):
@@ -338,6 +342,13 @@ def build_shop():
     # Дверь сбоку задней стены
     box("door", (2.6, -D / 2 - 0.02, 1.0), (1.0, 0.12, 2.0), woodDark, root)
     box("door_step", (2.6, -D / 2 - 0.5, 0.12), (1.4, 0.8, 0.14), woodLight, root)
+    # Тамбур снаружи фасада (на склон): крыльцо, косяки и перемычка проёма.
+    # Координаты — как у коллизии механики (SYNC.md «Вход»); world3d.js при
+    # загрузке shop.glb прячет свой процедурный фолбэк с теми же размерами.
+    box("porch_deck", (0, D / 2 + 0.85, 0.08), (2.5, 1.7, 0.12), woodLight, root, 0.03)
+    box("porch_jamb_l", (-0.86, D / 2 + 0.17, 1.15), (0.14, 0.16, 2.3), wood, root, 0.015)
+    box("porch_jamb_r", (0.86, D / 2 + 0.17, 1.15), (0.14, 0.16, 2.3), wood, root, 0.015)
+    box("porch_lintel", (0, D / 2 + 0.17, 2.22), (1.86, 0.16, 0.14), wood, root, 0.015)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     root.location = (0, -9, 0)
@@ -492,6 +503,151 @@ def build_rack():
         move_to(o, coll)
     # Внутри проката: левая половина задней стены (мировые координаты).
     root.location = (-1.5, -11.1, 0)
+    return coll
+
+# ---------- order table / rest room furniture ----------
+def copy_asset_into(source, target, target_root, prefix, location):
+    """Копия иерархии для сборки комнаты; исходный ассет остаётся отдельным GLB."""
+    mapping = {}
+    for src in list(source.all_objects):
+        dup = src.copy()
+        dup.name = prefix + src.name
+        target.objects.link(dup)
+        mapping[src] = dup
+    for src, dup in mapping.items():
+        if src.parent in mapping:
+            dup.parent = mapping[src.parent]
+        else:
+            dup.parent = target_root
+            dup.location = location
+    return mapping
+
+
+def build_order_table():
+    coll, root = new_coll("order_table")
+    before = set(bpy.data.objects)
+    box("order_table_top", (0, 0, 0.78), (1.05, 0.65, 0.08), woodLight, root, 0.025)
+    box("order_table_shelf", (0, 0, 0.25), (0.85, 0.48, 0.05), wood, root, 0.015)
+    for x in (-0.43, 0.43):
+        for y in (-0.24, 0.24):
+            box("order_table_leg", (x, y, 0.39), (0.07, 0.07, 0.74), woodDark, root, 0.012)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    # Совпадает с игровой точкой x=-1.55, z=2.35 (фасад магазина y=-6).
+    root.location = (-1.55, -8.35, 0)
+    return coll
+
+
+def build_delivery_box():
+    coll, root = new_coll("delivery_box")
+    before = set(bpy.data.objects)
+    cardboard = M("M_Cardboard", (0.55, 0.36, 0.18), 0.88)
+    tape = M("M_BoxTape", (0.85, 0.62, 0.14), 0.55)
+    label = M("M_BoxLabel", (0.9, 0.88, 0.78), 0.8)
+    box("delivery_box_body", (0, 0, 0.19), (0.58, 0.44, 0.38), cardboard, root, 0.018)
+    box("delivery_box_lid", (0, 0, 0.395), (0.6, 0.46, 0.035), cardboard, root, 0.01)
+    box("delivery_box_tape_long", (0, 0, 0.417), (0.1, 0.465, 0.012), tape, root, 0.003)
+    box("delivery_box_tape_cross", (0, 0, 0.418), (0.605, 0.08, 0.012), tape, root, 0.003)
+    box("delivery_box_label", (0.15, 0.224, 0.22), (0.2, 0.012, 0.12), label, root, 0.003)
+    root["asset_role"] = "delivery_box"
+    root["color_material"] = "M_BoxTape"
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    # Одна демонстрационная коробка; механика создаёт/убирает экземпляры по opts.boxes.
+    root.location = (-1.55, -8.35, 0.83)
+    return coll
+
+
+def build_bed_asset():
+    coll, root = new_coll("bed")
+    before = set(bpy.data.objects)
+    linen = M("M_BedLinen", (0.86, 0.88, 0.9), 0.92)
+    blanket = M("M_BedBlanket", (0.16, 0.35, 0.5), 0.86)
+    box("bed_frame", (0, 0, 0.3), (1.2, 2.1, 0.18), woodDark, root, 0.035)
+    box("bed_mattress", (0, 0, 0.46), (1.12, 2.0, 0.22), linen, root, 0.09)
+    box("bed_blanket", (0, 0.35, 0.59), (1.14, 1.25, 0.08), blanket, root, 0.06)
+    box("bed_headboard", (0, -1.04, 0.75), (1.25, 0.1, 1.15), wood, root, 0.035)
+    for x in (-0.28, 0.28):
+        box("bed_pillow", (x, -0.7, 0.64), (0.48, 0.42, 0.14), linen, root, 0.1)
+    for x in (-0.48, 0.48):
+        for y in (-0.85, 0.85):
+            box("bed_leg", (x, y, 0.15), (0.1, 0.1, 0.3), woodDark, root, 0.015)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+
+def build_computer_desk_asset():
+    coll, root = new_coll("computer_desk")
+    before = set(bpy.data.objects)
+    screen = M("M_ComputerScreen", (0.15, 0.65, 0.78), 0.3, emit=1.2)
+    led = M("M_ComputerLED", (0.2, 0.9, 0.45), 0.3, emit=2.0)
+    box("computer_table_top", (0, 0, 0.77), (1.45, 0.7, 0.08), woodLight, root, 0.025)
+    for x in (-0.62, 0.62):
+        for y in (-0.25, 0.25):
+            box("computer_table_leg", (x, y, 0.38), (0.07, 0.07, 0.74), woodDark, root, 0.012)
+    box("monitor_stand", (0, -0.12, 0.91), (0.08, 0.08, 0.24), skiBlack, root, 0.015)
+    box("monitor_base", (0, -0.08, 0.82), (0.3, 0.22, 0.035), skiBlack, root, 0.015)
+    box("monitor_body", (0, -0.12, 1.17), (0.72, 0.08, 0.46), skiBlack, root, 0.035)
+    box("monitor_screen", (0, -0.075, 1.17), (0.64, 0.012, 0.38), screen, root, 0.012)
+    box("computer_keyboard", (0, 0.19, 0.825), (0.52, 0.18, 0.035), skiBlack, root, 0.012)
+    sphere("computer_mouse", (0.4, 0.18, 0.84), (0.055, 0.085, 0.035), skiBlack, root)
+    box("computer_tower", (0.5, -0.03, 0.4), (0.25, 0.45, 0.65), skiBlack, root, 0.025)
+    sphere("computer_power_led", (0.5, 0.2, 0.58), (0.018, 0.012, 0.018), led, root)
+    # Рабочее кресло перед столом.
+    box("office_chair_seat", (0, 0.88, 0.48), (0.52, 0.5, 0.12), skiBlack, root, 0.06)
+    box("office_chair_back", (0, 1.1, 0.85), (0.52, 0.1, 0.65), skiBlack, root, 0.06, (math.radians(-8), 0, 0))
+    cyl("office_chair_post", (0, 0.88, 0.25), 0.045, 0.42, steel2, root)
+    for angle in (0, 2.094, 4.189):
+        box("office_chair_base", (0.2 * math.cos(angle), 0.88 + 0.2 * math.sin(angle), 0.08), (0.42, 0.055, 0.05), skiBlack, root, 0.012, (0, 0, angle))
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+
+def build_award_cabinet_asset():
+    coll, root = new_coll("award_cabinet")
+    before = set(bpy.data.objects)
+    # Пустой шкаф: два ряда секций и три уровня под будущие кубки.
+    box("award_cabinet_back", (0, -0.22, 1.12), (1.6, 0.06, 2.2), woodDark, root, 0.015)
+    for x in (-0.78, 0, 0.78):
+        box("award_cabinet_side", (x, 0, 1.12), (0.07, 0.48, 2.2), wood, root, 0.015)
+    for z in (0.08, 0.58, 1.13, 1.68, 2.2):
+        box("award_cabinet_shelf", (0, 0, z), (1.6, 0.5, 0.07), woodLight, root, 0.018)
+    add_stock_text(root, "award_cabinet_title", "НАГРАДЫ", (0, 0.255, 1.87), 0.16)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+
+def build_rest_room(bed_asset, computer_asset, cabinet_asset):
+    coll, root = new_coll("rest_room", 220)
+    before = set(bpy.data.objects)
+    W, D, H = 5.6, 4.6, 2.85
+    wall = M("M_RestWall", (0.38, 0.29, 0.22), 0.88)
+    rug = M("M_RestRug", (0.18, 0.27, 0.33), 0.95)
+    box("rest_floor", (0, 0, 0.06), (W, D, 0.12), woodDark, root, 0.015)
+    box("rest_wall_back", (0, -D / 2, H / 2), (W, 0.16, H), wall, root, 0.02)
+    for x in (-W / 2, W / 2):
+        box("rest_wall_side", (x, 0, H / 2), (0.16, D, H), wall, root, 0.02)
+        box("rest_baseboard", (x * 0.98, 0, 0.16), (0.08, D, 0.18), woodLight, root, 0.012)
+    box("rest_baseboard_back", (0, -D / 2 + 0.09, 0.16), (W, 0.08, 0.18), woodLight, root, 0.012)
+    for y in (-1.9, 0, 1.9):
+        box("rest_ceiling_beam", (0, y, H), (W, 0.14, 0.16), woodDark, root, 0.015)
+    box("rest_rug", (1.55, -0.35, 0.135), (1.75, 2.65, 0.025), rug, root, 0.04)
+    copy_asset_into(bed_asset, coll, root, "rest_", (1.85, -0.75, 0.12))
+    copy_asset_into(computer_asset, coll, root, "rest_", (-1.45, -1.55, 0.12))
+    copy_asset_into(cabinet_asset, coll, root, "rest_", (0.45, -2.02, 0.12))
+    ld = bpy.data.lights.new("rest_room_warm_light", 'POINT')
+    ld.energy = 180
+    ld.color = (1.0, 0.74, 0.48)
+    lo = bpy.data.objects.new("rest_room_warm_light", ld)
+    link_scene(lo)
+    lo.location = (0, 0.2, 2.45)
+    lo.parent = root
+    for o in set(bpy.data.objects) - before:
+        if o.name not in coll.objects:
+            move_to(o, coll)
     return coll
 
 # ---------- character ----------
@@ -792,6 +948,22 @@ charColl.objects["character_root"].location = (2.0, -13.5, 0)
 charColl.objects["character_root"].rotation_euler.z = math.pi
 # Общая пятиячеечная станина сноубордов рядом с лыжной.
 boardRackColl = build_board_rack()
+# Стол и демонстрационная коробка в магазине; число коробок задаёт механика.
+orderTableColl = build_order_table()
+deliveryBoxColl = build_delivery_box()
+# Отдельная комната отдыха собирается из тех же экспортируемых ассетов.
+bedAssetColl = build_bed_asset()
+computerAssetColl = build_computer_desk_asset()
+cabinetAssetColl = build_award_cabinet_asset()
+restRoomColl = build_rest_room(bedAssetColl, computerAssetColl, cabinetAssetColl)
+# Пока нет контракта «вход в комнату отдыха» — стоит отдельной постройкой
+# справа от магазина (в игровую сцену не экспортируется).
+restRoomColl.objects["rest_room_root"].location = (6.9, -9, 0)
+# Исходные ассеты спрятаны, но остаются в файле: export_resort.py экспортирует
+# их по одному (отцепленные коллекции Blender при сохранении выбрасывает).
+for assetColl in (bedAssetColl, computerAssetColl, cabinetAssetColl):
+    assetColl.hide_viewport = True
+    assetColl.hide_render = True
 
 liftColls = {k: build_lift(k) for k in ("shaiba", "shvabra", "chairs", "gondola")}
 place_chairs_in_scene(liftColls["chairs"])
