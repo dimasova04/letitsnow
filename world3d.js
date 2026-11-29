@@ -98,22 +98,50 @@
     const fogDay = 0xc5e4f6, fogLow = 0xf0c39a;
     const sunNoon = 0xfff6e4, sunWarm = 0xffb37a;
     const colA = new THREE.Color(), colB = new THREE.Color();
+    const nightSky = new THREE.Group();
+    const starPositions = new Float32Array(180 * 3);
+    for (let i = 0; i < 180; i++) {
+      const a = i * 2.399963;
+      const r = 90 + (i % 17) * 7;
+      starPositions[i * 3] = Math.cos(a) * r;
+      starPositions[i * 3 + 1] = 45 + (i % 29) * 4.2;
+      starPositions[i * 3 + 2] = -210 - Math.sin(a) * 55;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xdbe9ff, size: 0.72, transparent: true, opacity: 0,
+      depthWrite: false, fog: false,
+    });
+    nightSky.add(new THREE.Points(starGeo, starMat));
+    const moonMat = new THREE.MeshBasicMaterial({
+      color: 0xdde9ff, transparent: true, opacity: 0, fog: false,
+    });
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 16), moonMat);
+    moon.position.set(-60, 85, -180);
+    nightSky.add(moon);
+    nightSky.visible = false;
+    scene.add(nightSky);
 
     function applyDay(opts) {
       const t = opts.phase === "groom"
         ? 0
         : (typeof opts.dayT === "number" ? Math.max(0, Math.min(1, opts.dayT)) : 0.3);
+      const night = sleepNight(opts.sleepT);
       const up = Math.sin(Math.PI * (0.06 + 0.88 * t)); // sun height 0..1..0
       const a = 0.28 + (Math.PI - 0.56) * t;
       sun.position.set(Math.cos(a) * 22, 1.5 + up * 14, -9);
-      sun.intensity = 0.9 + 2.4 * up;
-      sun.color.copy(colA.set(sunNoon).lerp(colB.set(sunWarm), 1 - up));
-      hemi.intensity = 0.5 + 0.75 * up;
+      sun.intensity = (0.9 + 2.4 * up) * (1 - night) + 0.08 * night;
+      sun.color.copy(colA.set(sunNoon).lerp(colB.set(sunWarm), 1 - up)).lerp(colB.set(0x9ebcff), night);
+      hemi.intensity = (0.5 + 0.75 * up) * (1 - night) + 0.18 * night;
       const glow = t < 0.7 ? 0 : (t - 0.7) / 0.3; // lamps fade in near dusk
-      lampA.intensity = 46 * (0.2 + glow);
-      lampB.intensity = 36 * (0.2 + glow);
-      scene.background.copy(colA.set(skyDay).lerp(colB.set(skyLow), 1 - up));
-      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up));
+      lampA.intensity = 46 * (0.2 + glow) * (1 - night) + 46 * night;
+      lampB.intensity = 36 * (0.2 + glow) * (1 - night) + 36 * night;
+      scene.background.copy(colA.set(skyDay).lerp(colB.set(skyLow), 1 - up)).lerp(colB.set(0x071426), night);
+      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up)).lerp(colB.set(0x14253b), night);
+      nightSky.visible = night > 0.01;
+      starMat.opacity = night;
+      moonMat.opacity = night;
     }
 
     const fallbackGround = new THREE.Group();
@@ -720,6 +748,7 @@
     });
     loadResort("mountain_range.glb", function (model) {
       if (!model) return;
+      model.position.copy(hillShift);
       scene.add(model);
       fallbackPeaks.visible = false;
       camera.far = 640;
@@ -1040,13 +1069,21 @@
       syncBoxes(Array.isArray(opts.boxes) ? opts.boxes : []);
       syncAwards(opts.awards);
       syncInjured(opts.injuries || []);
-      const pos = flakes.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        let y = pos.getY(i) - 0.02;
-        if (y < 0.2) y = 6;
-        pos.setY(i, y);
+      const snowAmount = snowfallIntensity(clock.t);
+      const cameraIsOutside = !inBox(camera.position.x, camera.position.z, SHOP_BOX) &&
+        !inBox(camera.position.x, camera.position.z, REST_BOX);
+      flakes.visible = snowAmount > 0.01 && cameraIsOutside;
+      flakes.material.opacity = 0.85 * snowAmount;
+      if (flakes.visible) {
+        flakes.position.set(camera.position.x, Math.max(0, camera.position.y - 3), camera.position.z);
+        const pos = flakes.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          let y = pos.getY(i) - 0.035;
+          if (y < 0.2) y = 6;
+          pos.setY(i, y);
+        }
+        pos.needsUpdate = true;
       }
-      pos.needsUpdate = true;
       // Clouds drift slowly across the ridge.
       clouds.children.forEach(function (c, i) {
         c.position.x += 0.006 + i * 0.002;
@@ -1667,7 +1704,7 @@
       for (let i = 0; i < n; i++) {
         arr[i * 3] = (Math.random() - 0.5) * 16;
         arr[i * 3 + 1] = Math.random() * 6;
-        arr[i * 3 + 2] = -Math.random() * 18;
+        arr[i * 3 + 2] = (Math.random() - 0.5) * 18;
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(arr, 3));
