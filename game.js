@@ -52,7 +52,18 @@
   const WALK = 3.4;
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
   const TABLE = { x: -1.55, z: 2.35 };
+  const SKI_RACK = { x: -2.55, z: 2.4 };
+  const BOARD_RACK = { x: 2.55, z: 4.55 };
   const COMPUTER = { x: 5.75, z: 3.15 };
+  const GEAR_BLURB = {
+    ski1: "Короткие лыжи для первого утра на горке.",
+    ski2: "Держат дугу на подготовленной трассе.",
+    ski3: "Жёсткие, для быстрого спуска.",
+    board1: "Мягкая доска, чтобы встать и поехать.",
+    board2: "Для нарезанного склона и уверенной дуги.",
+    board3: "Жёсткая доска для скорости.",
+  };
+  let cart = [];
   const LIFT_POS = { x: 18, z: -40 };
   // The hill stays wide. The yellow guide is only the snow to groom now.
   const SLOPE_RECT = { x0: -14, x1: 22, z0: -118, z1: -44 };
@@ -188,11 +199,12 @@
   function atComputer() { return nearPoint(COMPUTER, 1.35); }
   function atLift() { return nearPoint(LIFT_POS, 5); }
   function walkable(x, z) {
+    // Order table footprint, including a body radius so the hall table is solid.
+    if (Math.abs(x - TABLE.x) < 0.9 && Math.abs(z - TABLE.z) < 0.68) return false;
     // Shop floor, behind the slope-facing wall.
     if (z >= 0.4 && z <= 5.85 && Math.abs(x) <= 3.35) {
       const counter = z > 3.95 && z < 4.85 && Math.abs(x) < 2.25;
       if (counter) return false;
-      if (Math.abs(x - TABLE.x) < 0.62 && Math.abs(z - TABLE.z) < 0.42) return false;
       return true;
     }
     // Rest-room opening from the shop: world (4.4, 2.5), about 1.1 m wide.
@@ -345,7 +357,17 @@
       persist();
       return;
     }
-    if (name === "pair") events = R.buyPair(state, arg);
+    if (name === "cart") {
+      addToCart(arg);
+      return;
+    } else if (name === "uncart") {
+      const at = cart.indexOf(arg);
+      if (at >= 0) cart.splice(at, 1);
+      paintTablet();
+      return;
+    } else if (name === "order") events = R.placeOrder(state, cart.slice());
+    else if (name === "place") events = R.placeBox(state, arg);
+    else if (name === "pair") events = R.buyPair(state, arg);
     else if (name === "lift") events = R.buyLift(state);
     else if (name === "shop") events = R.buyShop(state);
     else if (name === "machine") events = R.buyMachine(state);
@@ -374,9 +396,11 @@
       if (!atLift()) { say("Выйдите к подъёмнику"); persist(); return; }
       events = R.repairOrStart(state);
     } else if (name === "autostart") events = R.buyAutostart(state);
+    if (name === "order" && events.some(function (e) { return e.type === "upgrade"; })) cart = [];
     take(events);
     maybeFinishIntro();
     persist();
+    if (tabletOpen && (name === "order" || name === "hire" || name === "fire" || name === "lift" || name === "autostart" || name === "prestige" || name === "shop")) paintTablet();
   }
 
   function introAllows(name) {
@@ -384,7 +408,8 @@
     if (step === "letter") return false;
     if (name === "sit" || name === "drive" || name === "blade" || name === "gas" || name === "serve") return true;
     if (name === "open-shop") return step === "shop";
-    if (name === "pair" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart") {
+    if (name === "tune" || name === "machine" || name === "uncart") return true;
+    if (name === "pair" || name === "cart" || name === "order" || name === "place" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart") {
       return step === "buy" || step === "box" || step === "unpack" || step === "shop";
     }
     if (name === "lift-start") return step === "lift" || step === "buy" || step === "box" || step === "unpack" || step === "shop";
@@ -441,8 +466,8 @@
     }
     if (!state.liftRunning) return "lift";
     if (stockHave("ski") < need || stockHave("board") < need) return "buy";
-    if ((state.boxes || []).length) return "box";
-    if (R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "unpack";
+    if ((state.boxes || []).some(function (b) { return !b.held; })) return "box";
+    if ((state.boxes || []).length || R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "unpack";
     if (!i.shop) return "shop";
     return "done";
   }
@@ -450,10 +475,103 @@
   function stockHave(cat) {
     let n = R.rackCount(state, cat);
     (state.boxes || []).forEach(function (b) {
-      const g = R.GEAR[b.id];
-      if (g && g.cat === cat) n += 1;
+      const items = b.items && b.items.length ? b.items : (b.id ? [b] : []);
+      items.forEach(function (p) {
+        const g = R.GEAR[p.id];
+        if (g && g.cat === cat) n += 1;
+      });
     });
     return n;
+  }
+  function heldBox() {
+    return (state.boxes || []).filter(function (b) { return b.held; })[0] || null;
+  }
+  function boxCat(b) {
+    if (!b) return "";
+    if (b.cat) return b.cat;
+    const g = b.id && R.GEAR[b.id];
+    return g ? g.cat : "ski";
+  }
+  function nearestBox() {
+    let best = null;
+    let bestD = 1.7;
+    (state.boxes || []).forEach(function (b) {
+      if (b.held) return;
+      const x = b.dropped ? b.x : TABLE.x;
+      const z = b.dropped ? b.z : TABLE.z;
+      const d = Math.hypot(cam.x - x, cam.z - z);
+      if (d < bestD) { best = b; bestD = d; }
+    });
+    return best;
+  }
+  function pickupBox() {
+    const b = nearestBox();
+    if (!b) return false;
+    (state.boxes || []).forEach(function (x) { x.held = false; });
+    b.held = true;
+    b.dropped = false;
+    say(boxCat(b) === "board" ? "Сноуборды в руках" : "Лыжи в руках");
+    persist();
+    return true;
+  }
+  function dropBox() {
+    const b = heldBox();
+    if (!b) return false;
+    b.held = false;
+    b.dropped = true;
+    b.x = cam.x;
+    b.z = cam.z;
+    say("Коробка на полу");
+    persist();
+    return true;
+  }
+  function tryPlace() {
+    const b = heldBox();
+    if (!b) return false;
+    const cat = boxCat(b);
+    const here = cat === "board" ? atBoardRack() : atSkiRack();
+    const other = cat === "board" ? atSkiRack() : atBoardRack();
+    if (!here && other) {
+      say(cat === "board" ? "Сноуборды — на правую стойку" : "Лыжи — на левую стойку");
+      return true;
+    }
+    if (!here) {
+      say("Подойдите к своей стойке");
+      return true;
+    }
+    act("place", b.uid);
+    return true;
+  }
+  function atSkiRack() { return nearPoint(SKI_RACK, 1.7); }
+  function atBoardRack() { return nearPoint(BOARD_RACK, 1.7); }
+  function slopeReady() {
+    return !!(state.intro && state.intro.groomed) || R.groomPct(state) >= 99;
+  }
+  function pressClosedSign() {
+    if (state.phase === "open") return;
+    if (!slopeReady()) return;
+    if (introOn() && state.intro && !state.intro.done) {
+      openShop();
+      return;
+    }
+    state.phase = "open";
+    state.metersLeft = 0;
+    state.dayLeft = R.DAY_OPEN;
+    state.spawnIn = 2.2;
+    say("Прокат открыт");
+    persist();
+  }
+  function addToCart(id) {
+    const g = R.GEAR[id];
+    if (!g) return;
+    const row = R.view(state).gear.filter(function (x) { return x.id === id; })[0];
+    const inCart = cart.filter(function (x) { return x === id; }).length;
+    if (!row || row.own + (row.boxed || 0) + inCart >= row.cap) {
+      say("Больше не помещается");
+      return;
+    }
+    cart.push(id);
+    paintTablet();
   }
 
   let letterOpen = false;
@@ -498,8 +616,8 @@
     if (step === "buy") {
       return "Купите лыжи на компьютере. Ещё сноуборды " + stockHave("board") + "/" + need + ".";
     }
-    if (step === "box") return "Коробка на столе. E — распаковать на стойку.";
-    if (step === "unpack") return "E у стола — разложите пары на стойку.";
+    if (step === "box") return "Коробки на столе. F — взять в руки.";
+    if (step === "unpack") return "E у стойки — положите лыжи или сноуборды.";
     if (step === "shop") return "E у стойки — откройте магазин.";
     return "E — выдать пару. К ней прибавляется пропуск.";
   }
@@ -550,8 +668,8 @@
       ["groom", "Раскатайте склон по жёлтым линиям"],
       ["lift", "Запустите подъёмник"],
       ["buy", "Купите лыжи"],
-      ["box", "Коробка приедет на стол"],
-      ["unpack", "Распакуйте на стойку"],
+      ["box", "Коробки приедут на стол"],
+      ["unpack", "Отнесите на стойку"],
       ["shop", "Откройте магазин"],
     ];
     if (step === "letter") {
@@ -590,12 +708,12 @@
       introOn() ? introStep() : "play", spot || ""
     ].join("|");
     els.cash.textContent = stars(state.cash);
-    if (els.hint && !els.hint.dataset.set) {
-      els.hint.dataset.set = "1";
-      els.hint.textContent = "H — подсказки. У компьютера в комнате отдыха: E — сесть. WASD не останавливается.";
-    }
+    const look = world && world.gaze && !tabletOpen && !driving ? world.gaze() : null;
+    const lookKind = look && look.kind ? look.kind : "";
     if (els.computerPrompt) {
-      els.computerPrompt.hidden = promptsHidden || tabletOpen || driving || !atComputer();
+      const showUse = !promptsHidden && (lookKind === "computer" || lookKind === "garageTerminal");
+      els.computerPrompt.hidden = !showUse;
+      if (showUse) els.computerPrompt.textContent = "Нажмите E, чтобы открыть";
     }
     if (els.doorPrompt) {
       els.doorPrompt.hidden = promptsHidden || driving || doorsOpen || !atDoor();
@@ -673,7 +791,7 @@
       ["map", "Карта курорта"],
       ["staff", "Найм персонала"],
       ["awards", "Достижения"],
-      ["fuji", "Горнолыжный курорт Япония Фудзияма"],
+      ["fuji", "Открыть новый курорт"],
     ];
     els.tabs.innerHTML = names.map(function (n) {
       return '<button type="button" data-tab="' + n[0] + '" aria-pressed="' + (tabletTab === n[0]) + '">' + n[1] + "</button>";
@@ -681,17 +799,42 @@
     const v = R.view(state);
     let html = "";
     if (tabletTab === "shop") {
-      html = ((state.boxes || []).length
-        ? row("Стол у стойки", "Коробок: " + state.boxes.length + ". Распаковка у стола, клавиша E.", atTable() ? btn("unpack", "", "Распаковать", false) : "")
-        : "");
-      html += v.gear.map(function (g) {
-        const full = (g.own + (g.boxed || 0)) >= g.cap;
-        return row(
-          g.name,
-          "на стойке " + (g.own - g.out) + " · в коробке " + (g.boxed || 0) + " · на склоне " + g.out + " · прокат " + stars(g.rent),
-          btn("pair", g.id, full ? "Хватит" : "Заказать · " + stars(g.cost), full || state.cash < g.cost)
-        );
+      html = '<div class="gear-grid">' + v.gear.map(function (g) {
+        const inCart = cart.filter(function (id) { return id === g.id; }).length;
+        const full = (g.own + (g.boxed || 0) + inCart) >= g.cap;
+        return '<article class="gear-card">' +
+          '<div class="gear-pic ' + (g.cat === "board" ? "board" : "ski") + '" aria-hidden="true"></div>' +
+          '<div><b>' + esc(g.name) + '</b><small>' + esc(GEAR_BLURB[g.id] || "") +
+          ' На стойке ' + (g.own - g.out) + ', в коробке ' + (g.boxed || 0) + '. Прокат ' + stars(g.rent) + '.</small>' +
+          btn("cart", g.id, full ? "Хватит" : "В корзину · " + stars(g.cost), full) +
+          '</div></article>';
+      }).join("") + "</div>";
+      const lines = {};
+      cart.forEach(function (id) { lines[id] = (lines[id] || 0) + 1; });
+      let total = 0;
+      const cartRows = Object.keys(lines).map(function (id) {
+        const g = R.GEAR[id];
+        const row = v.gear.filter(function (x) { return x.id === id; })[0];
+        let cost = 0;
+        const base = row ? row.own + (row.boxed || 0) : 0;
+        for (let i = 0; i < lines[id]; i++) {
+          const owned = base + i;
+          let one = row ? row.cost : 0;
+          if (state.intro && !state.intro.done && owned < R.TUTORIAL_NEED) {
+            if (id === "ski1") one = 40;
+            else if (id === "board1") one = 50;
+          }
+          cost += one;
+        }
+        total += cost;
+        return '<div class="cart-line"><span>' + esc(g ? g.name : id) + ' × ' + lines[id] + '</span><span>' + stars(cost) +
+          ' <button type="button" data-act="uncart" data-arg="' + esc(id) + '">убрать</button></span></div>';
       }).join("");
+      html += '<section class="cart-box"><h3>Корзина</h3>' +
+        (cartRows || "<p>Пока пусто. Лыжи и сноуборды кладутся сюда по одной паре.</p>") +
+        '<p class="cart-total">Итого ' + stars(total) + '</p>' +
+        btn("order", "", "Заказать", !cart.length || state.cash < total) +
+        "</section>";
       html += row("Пропуск на подъёмник", "билет " + stars(v.passPrice) + " · мест " + state.passes.length + "/" + v.lift.cap, "");
       html += row(v.shop.name, "Окошко растёт вместе с курортом", v.shopCost ? btn("shop", "", "Расширить · " + stars(v.shopCost), state.cash < v.shopCost) : "");
     } else if (tabletTab === "map") {
@@ -742,7 +885,7 @@
       const price = v.moveCost || 0;
       html = v.nextResort
         ? row(
-          "Горнолыжный курорт Япония Фудзияма",
+          "Открыть новый курорт",
           "Цена " + stars(price) + ". День " + state.day + " из " + v.goal + ". Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + ". Сцена Фудзи ещё не строится: покупка только переносит кассу.",
           btn("prestige", "", "Купить · " + stars(price), !ready || state.cash < price)
         )
@@ -753,6 +896,17 @@
 
   function paintSpot() {
     const v = R.view(state);
+    if (spot === "tech" && !driving) {
+      const nextMachine = v.machineLevel < R.MACHINE.length - 1 ? R.MACHINE[v.machineLevel + 1] : null;
+      els.spot.hidden = false;
+      els.spot.innerHTML =
+        "<h2>Техника</h2>" +
+        "<p>" + esc(v.machine.name) + " · " + v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м.</p>" +
+        (v.tuneCost ? '<button type="button" class="primary" data-act="tune"' + (state.cash < v.tuneCost ? " disabled" : "") + ">Прокачать ковш · " + stars(v.tuneCost) + "</button>" : "<p>Ковш уже на максимуме.</p>") +
+        (v.machineCost && nextMachine ? '<button type="button" data-act="machine"' + (state.cash < v.machineCost ? " disabled" : "") + ">" + esc(nextMachine.name) + " · " + stars(v.machineCost) + "</button>" : "") +
+        '<button type="button" data-act="close-spot">Отойти</button>';
+      return;
+    }
     if (driving || nearMachine()) {
       const nextMachine = v.machineLevel < R.MACHINE.length - 1 ? R.MACHINE[v.machineLevel + 1] : null;
       els.spot.hidden = false;
@@ -1089,8 +1243,19 @@
         run: r.run,
       });
     }
+    let tableSlot = 0;
     const boxes = (state.boxes || []).map(function (b) {
-      return { id: b.id, color: b.color, x: TABLE.x, z: TABLE.z };
+      const onTable = !b.held && !b.dropped;
+      return {
+        id: b.id || b.cat || "ski",
+        cat: boxCat(b),
+        color: b.color,
+        held: !!b.held,
+        dropped: !!b.dropped,
+        x: b.dropped ? b.x : TABLE.x,
+        z: b.dropped ? b.z : TABLE.z,
+        slot: onTable ? tableSlot++ : 0,
+      };
     });
     const opts = {
       phase: state.phase,
@@ -1118,6 +1283,7 @@
       boardRackStock: R.rackCount(state, "board"),
       guide: state.phase === "groom" ? GUIDE : null,
       doorsOpen: doorsOpen,
+      lift: state.lift || 0,
     };
     if (state.phase === "groom") opts.groomPct = R.groomPct(state);
     if (driving) {
@@ -1357,6 +1523,15 @@
       return;
     }
     if (picked.kind === "machine") { act("sit"); return; }
+    if (picked.kind === "computer") { openTablet(true); return; }
+    if (picked.kind === "garageTerminal") {
+      spot = "tech";
+      hudSig = "";
+      paintSpot();
+      if (document.exitPointerLock) document.exitPointerLock();
+      return;
+    }
+    if (picked.kind === "closedSign") { pressClosedSign(); return; }
     if (picked.kind === "lift") { spot = "lift"; hudSig = ""; paintSpot(); }
   });
 
@@ -1432,6 +1607,7 @@
         bladeDown = false;
         strips = [];
         doorsOpen = false;
+        cart = [];
         const born = spawnCam();
         cam.x = born.x;
         cam.z = born.z;
@@ -1471,9 +1647,9 @@
     if (step === "letter") { if (letterOpen) closeLetter(); else openLetter(); return; }
     if (step === "sit" || step === "blade") { if (!driving) act("sit"); else act("blade"); }
     else if (step === "groom") act("blade");
-    else if ((step === "box" || step === "unpack") && atTable() && (state.boxes || []).length) act("unpack");
+    else if (step === "box" || step === "unpack") { if (heldBox()) tryPlace(); else pickupBox(); }
     else if (step === "lift") act("lift-start");
-    else if (step === "shop" && atCounter()) act("open-shop");
+    else if (step === "shop" && atCounter()) pressClosedSign();
   }
 
   window.addEventListener("keydown", function (e) {
@@ -1500,7 +1676,13 @@
       else continueStep();
       return;
     }
-    if (code === "KeyF" || code === "KeyB" || key === "f" || key === "b") act("blade");
+    if (code === "KeyF" || code === "KeyB" || key === "f" || key === "b") {
+      if (driving) act("blade");
+      else if (heldBox()) dropBox();
+      else if (nearestBox()) pickupBox();
+      else if (nearMachine()) act("blade");
+      return;
+    }
     if (code === "KeyG" || key === "g") act("drive");
     if (code === "KeyE" || key === "e") {
       if (introOn() && state.intro && !state.intro.letter) {
@@ -1508,19 +1690,33 @@
         else openLetter();
         return;
       }
+      const look = !driving && world && world.gaze ? world.gaze() : null;
+      const kind = look && look.kind;
       if (!driving && atDoor() && !doorsOpen) {
         doorsOpen = true;
         say("Двери открыты");
         return;
       }
+      if (!driving && kind === "computer") {
+        openTablet(true);
+        say("Компьютер открыт");
+        return;
+      }
+      if (!driving && kind === "garageTerminal") {
+        spot = "tech";
+        hudSig = "";
+        paintSpot();
+        if (document.exitPointerLock) document.exitPointerLock();
+        return;
+      }
+      if (!driving && kind === "closedSign") { pressClosedSign(); return; }
+      if (!driving && heldBox()) { tryPlace(); return; }
       if (driving || nearMachine()) act("sit");
       else if (atComputer()) {
-        const opening = !tabletOpen;
-        openTablet(opening);
-        if (opening) say("Сели за компьютер");
+        openTablet(true);
+        say("Компьютер открыт");
       }
-      else if (atTable() && (state.boxes || []).length) act("unpack");
-      else if (atCounter() && introOn() && introStep() === "shop") act("open-shop");
+      else if (atCounter() && introOn() && introStep() === "shop") pressClosedSign();
       else if (atCounter() && state.queue[0]) act("serve");
       else if (atLift()) act("lift-start");
     }

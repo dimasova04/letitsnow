@@ -152,20 +152,32 @@
     if (job === "rescuers") return Math.round(1700 * Math.pow(1.82, n) * costScale(state));
     return 0;
   }
+  function boxItems(box) {
+    if (!box) return [];
+    if (Array.isArray(box.items) && box.items.length) return box.items;
+    if (box.id) return [box];
+    return [];
+  }
   function gearOwned(state, id) {
     let n = state.pairs[id] || 0;
-    (state.boxes || []).forEach(function (b) { if (b.id === id) n += 1; });
+    (state.boxes || []).forEach(function (b) {
+      boxItems(b).forEach(function (p) { if (p.id === id) n += 1; });
+    });
     return n;
   }
-  function pairCost(state, id) {
+  function pairCostAt(state, id, owned) {
     const g = GEAR[id];
+    if (!g) return 0;
     // The first morning's 1000 ★ has to buy five starter skis, five starter
     // boards, and still leave the 100 ★ lift repair.
-    if (state.intro && !state.intro.done && gearOwned(state, id) < TUTORIAL_NEED) {
+    if (state.intro && !state.intro.done && owned < TUTORIAL_NEED) {
       if (id === "ski1") return 40;
       if (id === "board1") return 50;
     }
-    return Math.round(g.cost0 * Math.pow(g.growth, gearOwned(state, id)) * costScale(state));
+    return Math.round(g.cost0 * Math.pow(g.growth, owned) * costScale(state));
+  }
+  function pairCost(state, id) {
+    return pairCostAt(state, id, gearOwned(state, id));
   }
   function nextShopCost(state) {
     if (state.shop >= SHOPS.length - 1) return 0;
@@ -995,10 +1007,13 @@
       return events;
     }
     const box = state.boxes.shift();
-    state.rack.push({ id: box.id, color: box.color, out: false });
+    boxItems(box).forEach(function (p) {
+      state.rack.push({ id: p.id, color: p.color, out: false });
+    });
     syncStock(state);
     const g = GEAR[box.id];
-    events.push(upgradeEvent((g ? g.name : "Пара") + " на стойке"));
+    const cat = box.cat || (g && g.cat);
+    events.push(upgradeEvent(cat === "board" ? "Сноуборды на стойке" : (g ? g.name : "Лыжи") + " на стойке"));
     return events;
   }
 
@@ -1008,6 +1023,81 @@
     while (state.boxes.length) {
       unpackOne(state).forEach(function (e) { events.push(e); });
     }
+    return events;
+  }
+
+  function placeOrder(state, ids) {
+    const events = [];
+    ensureModel(state);
+    const list = (ids || []).filter(function (id) { return !!GEAR[id]; });
+    if (!list.length) {
+      events.push({ type: "nope", text: "Корзина пуста" });
+      return events;
+    }
+    const seen = {};
+    let total = 0;
+    for (let i = 0; i < list.length; i++) {
+      const id = list[i];
+      const owned = gearOwned(state, id) + (seen[id] || 0);
+      if (owned >= PAIR_CAP) {
+        events.push({ type: "nope", text: "Больше пар не помещается" });
+        return events;
+      }
+      total += pairCostAt(state, id, owned);
+      seen[id] = (seen[id] || 0) + 1;
+    }
+    if (state.cash < total) {
+      events.push({ type: "nope", text: "Не хватает на заказ" });
+      return events;
+    }
+    state.cash -= total;
+    const skiItems = [];
+    const boardItems = [];
+    list.forEach(function (id) {
+      const g = GEAR[id];
+      const item = {
+        id: id,
+        color: PAIR_COLORS[(state.rack.length + skiItems.length + boardItems.length) % PAIR_COLORS.length],
+      };
+      if (g.cat === "board") boardItems.push(item);
+      else skiItems.push(item);
+      if (g.cat === "ski") state.skisBought += 1;
+      else state.boardsBought = (state.boardsBought || 0) + 1;
+    });
+    state.nextBox = state.nextBox || 1;
+    function pushBox(cat, items) {
+      if (!items.length) return;
+      state.boxes.push({
+        uid: state.nextBox++,
+        cat: cat,
+        items: items,
+        color: items[0].color,
+        held: false,
+        dropped: false,
+      });
+    }
+    pushBox("ski", skiItems);
+    pushBox("board", boardItems);
+    checkAchievements(state, events);
+    events.push(upgradeEvent("Заказ на столе: " + (skiItems.length ? "лыжи" : "") + (skiItems.length && boardItems.length ? " и " : "") + (boardItems.length ? "сноуборды" : "")));
+    return events;
+  }
+
+  function placeBox(state, uid) {
+    const events = [];
+    ensureModel(state);
+    const i = (state.boxes || []).findIndex(function (b) { return b.uid === uid; });
+    if (i < 0) {
+      events.push({ type: "nope", text: "Коробка не в руках" });
+      return events;
+    }
+    const box = state.boxes[i];
+    boxItems(box).forEach(function (p) {
+      state.rack.push({ id: p.id, color: p.color, out: false });
+    });
+    state.boxes.splice(i, 1);
+    syncStock(state);
+    events.push(upgradeEvent(box.cat === "board" ? "Сноуборды на стойке" : "Лыжи на стойке"));
     return events;
   }
 
@@ -1363,7 +1453,9 @@
     });
     const gear = GEAR_LIST.map(function (g) {
       let boxed = 0;
-      (state.boxes || []).forEach(function (b) { if (b.id === g.id) boxed += 1; });
+      (state.boxes || []).forEach(function (b) {
+        boxItems(b).forEach(function (p) { if (p.id === g.id) boxed += 1; });
+      });
       return {
         id: g.id,
         cat: g.cat,
@@ -1581,6 +1673,17 @@
     assert(boxed.boxes.length === 1 && boxed.rack.length === 0, "an order arrives as a box");
     unpackOne(boxed);
     assert(boxed.boxes.length === 0 && rackCount(boxed, "ski") === 1, "unpacking puts the pair on the rack");
+    const carted = freshState();
+    carted.intro = { done: false };
+    carted.cash = 1000;
+    carted.rack = [];
+    carted.pairs.ski1 = 0;
+    placeOrder(carted, ["ski1", "ski1", "board1"]);
+    assert(carted.boxes.length === 2, "one checkout is a ski box and a snowboard box");
+    assert(carted.boxes[0].cat === "ski" && carted.boxes[0].items.length === 2, "skis share one box");
+    assert(carted.boxes[1].cat === "board" && carted.boxes[1].items.length === 1, "boards share the other box");
+    placeBox(carted, carted.boxes[0].uid);
+    assert(rackCount(carted, "ski") === 2 && carted.boxes.length === 1, "placing a box puts its pairs on the rack");
     const lesson = freshState();
     lesson.intro = { done: false };
     lesson.cash = GROOM_REWARD;
@@ -1734,6 +1837,8 @@
     serve: serve,
     help: help,
     buyPair: buyPair,
+    placeOrder: placeOrder,
+    placeBox: placeBox,
     unpackOne: unpackOne,
     repairOrStart: repairOrStart,
     buyAutostart: buyAutostart,

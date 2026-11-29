@@ -538,10 +538,10 @@
     stripGeo.rotateX(-Math.PI / 2);
     const stripMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
-      transparent: true,
+      transparent: false,
       opacity: 1,
       depthTest: true,
-      depthWrite: false,
+      depthWrite: true,
       fog: false,
       side: THREE.DoubleSide,
     });
@@ -758,27 +758,50 @@
       scene.add(g);
       return g;
     }
+    let handBox = null;
+    function tintBox(b, col) {
+      if (!b) return;
+      if (b.userData.tapes) b.userData.tapes.forEach(function (t) { t.material.color.setHex(col); });
+      else if (b.userData.tapeH) {
+        b.userData.tapeH.material.color.setHex(col);
+        b.userData.tapeV.material.color.setHex(col);
+      }
+    }
     function syncBoxes(list) {
-      const n = Math.min(list.length, 12);
+      const src = Array.isArray(list) ? list : [];
+      const world = [];
+      let held = null;
+      for (let i = 0; i < src.length; i++) {
+        if (src[i] && src[i].held) held = src[i];
+        else world.push(src[i]);
+      }
+      const n = Math.min(world.length, 12);
       while (orderBoxes.length < n) orderBoxes.push(makeOrderBox());
       for (let i = 0; i < orderBoxes.length; i++) {
         const b = orderBoxes[i];
         if (i >= n) { b.visible = false; continue; }
-        const it = list[i] || {};
+        const it = world[i] || {};
         b.visible = true;
-        const col = typeof it.color === "number" ? it.color : 0xf4f0e6;
-        if (b.userData.tapes) b.userData.tapes.forEach(function (t) { t.material.color.setHex(col); });
-        else {
-          b.userData.tapeH.material.color.setHex(col);
-          b.userData.tapeV.material.color.setHex(col);
+        tintBox(b, typeof it.color === "number" ? it.color : 0xf4f0e6);
+        if (b.parent !== scene) scene.add(b);
+        if (it.dropped) {
+          b.position.set(typeof it.x === "number" ? it.x : TABLE_POS.x, 0.02, typeof it.z === "number" ? it.z : TABLE_POS.z);
+          b.rotation.set(0, 0.2, 0);
+        } else {
+          const slot = it.slot | 0;
+          b.position.set(TABLE_POS.x - 0.22 + (slot % 2) * 0.44, 0.84, TABLE_POS.z);
+          b.rotation.set(0, slot ? 0.08 : -0.08, 0);
         }
-        const col3 = i % 3, row = Math.floor(i / 3) % 2, layer = Math.floor(i / 6);
-        b.position.set(
-          TABLE_POS.x - 0.32 + col3 * 0.32,
-          0.78 + layer * 0.21,
-          TABLE_POS.z - 0.13 + row * 0.26
-        );
-        b.rotation.y = (i % 2 ? -1 : 1) * 0.06;
+      }
+      if (!handBox) handBox = makeOrderBox();
+      if (held) {
+        handBox.visible = true;
+        tintBox(handBox, typeof held.color === "number" ? held.color : 0xf4f0e6);
+        if (handBox.parent !== camera) camera.add(handBox);
+        handBox.position.set(0.22, -0.38, -0.58);
+        handBox.rotation.set(0.15, 0.5, 0.08);
+      } else {
+        handBox.visible = false;
       }
     }
 
@@ -1047,7 +1070,8 @@
       model.position.set(GARAGE_X, 0, GARAGE_Z);
       model.rotation.y = Math.PI / 2;
       model.traverse(function (o) {
-        if (o.name && o.name.indexOf("purchase_screen") === 0) o.userData.kind = "garageTerminal";
+        const n = o.name || "";
+        if (/^purchase_(screen|terminal|sign)/.test(n)) o.userData.kind = "garageTerminal";
       });
       scene.add(model);
       garageShell.visible = false;
@@ -1076,6 +1100,58 @@
         o.visible = slot < n;
       });
     }
+    function labelPlane(text, w, h, fill, ink) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = Math.max(64, Math.round(512 * (h / w)));
+      const g = c.getContext("2d");
+      g.fillStyle = fill || "#f4e4c8";
+      g.fillRect(0, 0, c.width, c.height);
+      g.strokeStyle = "#6b4032";
+      g.lineWidth = 14;
+      g.strokeRect(10, 10, c.width - 20, c.height - 20);
+      g.fillStyle = ink || "#3a2414";
+      g.font = "700 " + Math.floor(c.height * 0.48) + "px Georgia, 'Times New Roman', serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(text, c.width / 2, c.height / 2);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
+      );
+    }
+    let closedLabel = "";
+    const closedSign = labelPlane("Закрыто", 0.72, 0.28, "#8a2e2e", "#fff6ea");
+    closedSign.position.set(0, 1.28, 2.12);
+    closedSign.userData.kind = "closedSign";
+    scene.add(closedSign);
+    closedLabel = "Закрыто";
+    function paintClosed(open) {
+      const t = open ? "Открыто" : "Закрыто";
+      if (closedLabel === t) return;
+      const next = labelPlane(t, 0.72, 0.28, open ? "#2f6a3a" : "#8a2e2e", "#fff6ea");
+      closedSign.material.map = next.material.map;
+      closedSign.material.needsUpdate = true;
+      next.geometry.dispose();
+      closedLabel = t;
+    }
+    function mountRackSigns(model, title) {
+      model.traverse(function (o) {
+        const n = o.name || "";
+        if (/stock_(title|[1-5])$/.test(n)) o.visible = false;
+      });
+      const head = labelPlane(title, 1.7, 0.2);
+      head.position.set(0, 2.02, 0.075);
+      model.add(head);
+      for (let i = 0; i < 5; i++) {
+        const cell = labelPlane(String(i + 1), 0.3, 0.16, "#fff8ea", "#2a211c");
+        cell.position.set(-0.8 + i * 0.4, 1.76, 0.075);
+        model.add(cell);
+      }
+    }
     loadResort("rack_five_colors.glb", function (model) {
       if (!model) return;
       model.position.set(-2.55, 0, 2.4);
@@ -1084,8 +1160,8 @@
       skiRackModel = model;
       showRackGear(model, 0);
       fallbackRacks.visible = false;
-      // Общее табло держится над GLB-стойкой (фолбэк-стойка стоит у стены).
-      rackPanel.position.set(-2.55, 2.25, 2.4);
+      mountRackSigns(model, "Лыжи");
+      rackPanel.visible = false;
     });
     loadResort("snowboard_rack.glb", function (model) {
       if (!model) return;
@@ -1094,7 +1170,8 @@
       scene.add(model);
       boardRackModel = model;
       showRackGear(model, 0);
-      boardPanel.position.set(2.55, 1.8, 4.55);
+      mountRackSigns(model, "Сноуборды");
+      boardPanel.visible = false;
     });
     loadResort("order_table.glb", function (model) {
       if (!model) return;
@@ -1106,13 +1183,25 @@
           color: color,
           roughness: 0.72,
           metalness: 0,
-          side: THREE.DoubleSide,
+          side: THREE.FrontSide,
           transparent: false,
           opacity: 1,
           depthWrite: true,
           depthTest: true,
         });
+        o.material.alphaMap = null;
+        o.castShadow = true;
+        o.receiveShadow = true;
+        if ((o.name || "").indexOf("order_table_top") === 0) o.visible = false;
       });
+      const slab = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05, 0.1, 0.65),
+        new THREE.MeshStandardMaterial({ color: 0x8b5a32, roughness: 0.68, metalness: 0 })
+      );
+      slab.position.y = 0.77;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      model.add(slab);
       model.position.set(TABLE_POS.x, 0, TABLE_POS.z);
       scene.add(model);
       fallbackTable.visible = false;
@@ -1126,6 +1215,10 @@
     loadResort("rest_room.glb", function (model) {
       if (!model) return;
       model.position.set(7.2, 0, 2.5);
+      model.traverse(function (o) {
+        const n = o.name || "";
+        if (/monitor|computer_/.test(n)) o.userData.kind = "computer";
+      });
       scene.add(model);
       fallbackComputer.visible = false;
     });
@@ -1142,6 +1235,12 @@
       sitOnSeat(seated);
       driver.add(seated);
       while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
+      skiers.forEach(function (sk) {
+        if (sk.children[0]) sk.remove(sk.children[0]);
+        const body = characterTpl.clone(true);
+        body.rotation.x = 0.12;
+        sk.add(body);
+      });
     });
     loadResort("ski.glb", function (model) {
       if (!model) return;
@@ -1210,8 +1309,6 @@
         camera.lookAt(look);
       }
       applyDay(opts);
-      // Склон серый, пока прокат не открыт; плавно белеет к фазе open.
-      slopeMat.color.lerp(opts.phase === "open" ? slopeWhite : slopeGrey, 0.05);
       // Шкала подготовки склона: значение из opts.groomPct (0..100).
       if (gmEl) {
         if (typeof opts.groomPct === "number") {
@@ -1306,22 +1403,9 @@
       }
       // Плоская кордурой-плоскость лежала на дворе. Белые полосы — только opts.strips на горе.
       corduroy.visible = false;
-      // Табло стоек: числа из opts.rackStock / opts.boardRackStock (SYNC.md).
-      if (typeof opts.rackStock === "number") {
-        rackPanel.visible = true;
-        const n = Math.max(0, Math.round(opts.rackStock));
-        const t = "В НАЛИЧИИ: " + n + " " + pairsWord(n);
-        if (rackPanel.userData.text !== t) { rackPanel.userData.text = t; rackPanel.userData.setText(t); }
-      } else {
-        rackPanel.visible = false;
-      }
-      if (typeof opts.boardRackStock === "number") {
-        boardPanel.visible = true;
-        const t = "СНОУБОРДОВ: " + Math.max(0, Math.round(opts.boardRackStock));
-        if (boardPanel.userData.text !== t) { boardPanel.userData.text = t; boardPanel.userData.setText(t); }
-      } else {
-        boardPanel.visible = false;
-      }
+      rackPanel.visible = false;
+      boardPanel.visible = false;
+      paintClosed(opts.phase === "open");
       syncBoxes(Array.isArray(opts.boxes) ? opts.boxes : []);
       syncAwards(opts.awards);
       syncInjured(opts.injuries || []);
@@ -1398,42 +1482,46 @@
         }
         if (liftOn) for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
       }
-      // Серый покров горного склона тает по мере раскатки (groomPct 0..100).
-      if (typeof opts.groomPct === "number") {
-        const bpct = Math.max(0, Math.min(100, opts.groomPct));
-        runBlanket.visible = bpct < 100;
-        const btarget = 0.94 * (1 - bpct / 100);
-        runBlanket.material.opacity += (btarget - runBlanket.material.opacity) * 0.1;
-      } else {
-        runBlanket.visible = false;
-      }
       if (typeof opts.groomPct === "number" && opts.groomPct >= 99) slopeReady = true;
-      const hillWhite = opts.phase === "open" || slopeReady;
+      const hillWhite = (opts.phase === "open" || slopeReady) && !opts.drive;
       if (groomFullModel) groomFullModel.visible = hillWhite;
-      if (groomStripModel) groomStripModel.visible = hillWhite;
-      if (glowModel) glowModel.visible = slopeReady;
+      if (groomStripModel) groomStripModel.visible = false;
+      if (glowModel) glowModel.visible = slopeReady && !opts.drive;
       renderer.render(scene, camera);
     }
 
-    function pick(clientX, clientY) {
-      const rect = canvas.getBoundingClientRect();
-      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointer, camera);
-      const fallen = raycaster.intersectObjects(injuredRoot.children, true);
-      if (fallen.length && fallen[0].object.userData) {
-        return { kind: fallen[0].object.userData.kind, id: fallen[0].object.userData.id };
+    function kindOf(object) {
+      let o = object;
+      while (o) {
+        if (o.userData && o.userData.kind) return { kind: o.userData.kind, id: o.userData.id };
+        o = o.parent;
       }
-      const hits = raycaster.intersectObjects(scene.children, true);
-      for (let i = 0; i < hits.length; i++) {
-        let o = hits[i].object;
-        while (o) {
-          if (o.userData && o.userData.kind) return { kind: o.userData.kind, id: o.userData.id };
-          o = o.parent;
+      return null;
+    }
+    function pickAt(center, clientX, clientY) {
+      if (center) pointer.set(0, 0);
+      else {
+        const rect = canvas.getBoundingClientRect();
+        pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      }
+      raycaster.setFromCamera(pointer, camera);
+      if (center) {
+        const hits = raycaster.intersectObjects(scene.children, true);
+        return hits.length ? kindOf(hits[0].object) : null;
+      }
+      const roots = [injuredRoot, scene];
+      for (let r = 0; r < roots.length; r++) {
+        const hits = raycaster.intersectObjects(roots[r].children, true);
+        for (let i = 0; i < hits.length; i++) {
+          const found = kindOf(hits[i].object);
+          if (found) return found;
         }
       }
       return null;
     }
+    function pick(clientX, clientY) { return pickAt(false, clientX, clientY); }
+    function gaze() { return pickAt(true); }
 
     function resize(cssW, cssH) {
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -1805,7 +1893,7 @@
       for (let i = 0; i < pos.count; i++) {
         const lx = base[i * 2];
         const lz = base[i * 2 + 1];
-        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.22, lz);
+        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.16, lz);
       }
       pos.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
@@ -1888,34 +1976,6 @@
       }
       guideMesh.visible = true;
     }
-
-    // Серый «неподготовленный» покров рабочего склона на горе (SYNC.md:
-    // до раскатки склон серый, проезд с ковшом оставляет белые полосы).
-    // Сетка повторяет профиль snowY; непрозрачность убывает по opts.groomPct
-    // (0% — склон серый, 100% — покорён, виден белый снег). Полосы из
-    // opts.strips лежат выше (snowY + 0.06) и остаются белыми поверх серого.
-    // Поле groomPct механика не шлёт — покров не рисуем (старое поведение).
-    const RUN = { x0: -14, x1: 22, z0: -118, z1: -44 };
-    const runBlanket = (function () {
-      const w = RUN.x1 - RUN.x0, d = RUN.z1 - RUN.z0;
-      const cx = (RUN.x0 + RUN.x1) / 2, cz = (RUN.z0 + RUN.z1) / 2;
-      const geo = new THREE.PlaneGeometry(w, d, 24, 48);
-      geo.rotateX(-Math.PI / 2);
-      const bp = geo.attributes.position;
-      for (let i = 0; i < bp.count; i++) {
-        bp.setY(i, snowY(bp.getX(i) + cx, bp.getZ(i) + cz) + 0.05);
-      }
-      geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-        color: 0xaeb9c2, roughness: 1, transparent: true, opacity: 0.94,
-        depthWrite: false, depthTest: true,
-      }));
-      m.renderOrder = 1;
-      m.position.set(cx, 0, cz);
-      m.visible = false;
-      scene.add(m);
-      return m;
-    })();
 
     // Свежая раскатанная полоса (кордуруй) на склоне: плоскость 1×27 м,
     // ширина задаётся через scale.x в момент кадра (см. frame и SYNC.md).
@@ -2229,7 +2289,7 @@
       return t;
     }
 
-    return { frame: frame, pick: pick, resize: resize };
+    return { frame: frame, pick: pick, gaze: gaze, resize: resize };
   }
 
   if (typeof module !== "undefined" && module.exports) {
