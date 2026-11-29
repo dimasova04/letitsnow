@@ -207,12 +207,7 @@
     const fallbackPorch = new THREE.Group();
     const fallbackTable = new THREE.Group();
     scene.add(fallbackGround, fallbackShop, fallbackPeaks, fallbackPines, fallbackRacks, fallbackPorch, fallbackTable);
-    let meshParent = fallbackGround;
-
-    // Yard snow only. The hill itself is terrain.glb; this pad stops at the
-    // terrain's near edge (world z ≈ −14) so it cannot lie over the slope.
-    const slopePad = addBox(0, -0.02, 4, 56, 0.08, 36, slopeMat, false);
-    meshParent = fallbackShop;
+    let meshParent = fallbackShop;
     addBox(0, 0.02, 3.1, 7.2, 0.06, 6.2, floorMat, true);
 
     // Walls with a big front window facing the slope.
@@ -433,13 +428,6 @@
     groomer.visible = false;
     machineAnchor.add(groomer);
     const fbBlade = groomer.userData.blade; // ковш процедурного фолбэка
-
-    // Свежая «кордуанная» полоса раскатки на склоне: ширина — из opts.groomWidth
-    // (метры), иначе по уровню машины (SYNC.md).
-    const GROOM_WIDTH_BY_LEVEL = [1.4, 1.8, 2.2, 2.8, 3.4];
-    const corduroy = corduroyStrip();
-    corduroy.visible = false;
-    scene.add(corduroy);
 
     const machineModels = [null, null, null, null, null];
     // Pivot-группы рабочего органа (ковш ратраков / волокуша снегохода).
@@ -954,24 +942,8 @@
       camera.updateProjectionMatrix();
       scene.fog.far = 460;
     });
-    loadResort("slope_groomed_full.glb", function (model) {
-      if (!model) return;
-      // A second snow ribbon, about 5 cm above the piste. It stays off:
-      // the slope the player drives is terrain.glb, and the white groom
-      // is opts.strips. Her file is not rewritten.
-      model.position.copy(hillShift);
-      model.visible = false;
-      scene.add(model);
-      groomFullModel = model;
-    });
-    loadResort("groom_strip.glb", function (model) {
-      if (!model) return;
-      model.position.copy(hillShift);
-      model.position.y += 0.06;
-      model.visible = false;
-      scene.add(model);
-      groomStripModel = model;
-    });
+    // slope_groomed_full.glb and groom_strip.glb are extra snow ribbons.
+    // They are not added: the only slope surface is terrain.glb.
     loadResort("completion_glow.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
@@ -1215,16 +1187,17 @@
       let bakedFront = false;
       model.traverse(function (o) {
         if (o.userData && o.userData.labels_front) bakedFront = true;
-        const n = o.name || "";
-        if (/stock_[1-5]$/.test(n) || (!bakedFront && /stock_title$/.test(n))) o.visible = false;
       });
-      // В старом GLB нет лицевого заголовка; в новом используется надпись модели.
-      if (!bakedFront) {
-        const head = labelPlane(title, 1.7, 0.2);
-        head.position.set(0, 2.02, 0.075);
-        model.add(head);
-      }
       model.userData.stockLabels = [];
+      // Her current racks bake «Лыжи» / «Сноуборды» and 1–5 on the hall face.
+      if (bakedFront) return;
+      model.traverse(function (o) {
+        const n = o.name || "";
+        if (/stock_(title|[1-5])$/.test(n)) o.visible = false;
+      });
+      const head = labelPlane(title, 1.7, 0.2);
+      head.position.set(0, 2.02, 0.075);
+      model.add(head);
       for (let i = 0; i < 5; i++) {
         const cell = makeStockCounter();
         cell.position.set(-0.8 + i * 0.4, 1.76, 0.081);
@@ -1496,8 +1469,7 @@
         fbBlade.rotation.z = -0.35 - 0.2 * bladeT;
         fbBlade.position.y = 0.4 - 0.1 * bladeT;
       }
-      // Плоская кордурой-плоскость лежала на дворе. Белые полосы — только opts.strips на горе.
-      corduroy.visible = false;
+      // No code snow ribbon. Groom progress stays in the meter, not on the mesh.
       rackPanel.visible = false;
       boardPanel.visible = false;
       paintClosed(opts.phase === "open");
@@ -2005,23 +1977,8 @@
       mesh.rotation.set(0, 0, 0);
       mesh.scale.set(1, 1, 1);
     }
-    function syncStrips(list) {
-      const n = Math.min(list.length, 160);
-      while (stripPool.length < n) {
-        const m = new THREE.Mesh(stripGeo, stripMat);
-        m.renderOrder = 3;
-        stripsRoot.add(m);
-        stripPool.push(m);
-      }
-      for (let i = 0; i < stripPool.length; i++) {
-        const m = stripPool[i];
-        if (i < n) {
-          m.visible = true;
-          layStrip(m, list[i] || {});
-        } else {
-          m.visible = false;
-        }
-      }
+    function syncStrips() {
+      for (let i = 0; i < stripPool.length; i++) stripPool[i].visible = false;
     }
     let guideMesh = null;
     let guideKey = "";
