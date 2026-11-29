@@ -110,7 +110,8 @@
       groomed: false,
       shop: false,
       bought: false,
-      msg: "E — сесть на снегоход.",
+      letter: false,
+      msg: "Нажмите E, чтобы открыть письмо.",
     };
     s.intro.started = true;
     return s;
@@ -122,6 +123,7 @@
       const raw = JSON.parse(localStorage.getItem(SAVE) || "null");
       if (raw && raw.pairs && raw.staff && raw.phase) {
         if (!raw.intro) raw.intro = { done: true };
+        if (raw.intro && raw.intro.letter == null && raw.intro.started) raw.intro.letter = true;
         saved = raw;
       }
     } catch (e) { /* fresh morning */ }
@@ -190,12 +192,11 @@
     }
     // Rest-room opening from the shop: world (4.4, 2.5), about 1.1 m wide.
     if (x >= 3.2 && x <= 4.7 && z >= 1.9 && z <= 3.1) return true;
-    // Door through that wall, then the porch in front of it.
-    if (Math.abs(x) <= 0.7 && z > -0.15 && z < 0.6) return true;
-    if (Math.abs(x) <= 1.25 && z >= -1.75 && z <= 0.02) return true;
+    // Porch stops at the front glass. The door leaf is not in shop.glb.
+    if (Math.abs(x) <= 1.25 && z >= -1.75 && z <= -0.05) return true;
     if (z > -0.08 && z < 0.4 && Math.abs(x) <= 3.75) return false;
     // Rest room beside the shop, open toward the slope.
-    if (x >= 4.5 && x <= 9.9 && z >= 0.15 && z <= 4.75) return true;
+    if (x >= 4.5 && x <= 9.9 && z >= 0.45 && z <= 4.75) return true;
     if (z <= 0.25 && z >= -125 && Math.abs(x) <= 24) return true;
     return false;
   }
@@ -373,12 +374,13 @@
 
   function introAllows(name) {
     const step = introStep();
+    if (step === "letter") return false;
     if (name === "sit" || name === "drive" || name === "blade" || name === "gas" || name === "serve") return true;
-    if (name === "open-shop") return step === "rent";
+    if (name === "open-shop") return step === "shop";
     if (name === "pair" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart") {
-      return step === "stock" || step === "lift" || step === "rent";
+      return step === "buy" || step === "box" || step === "unpack" || step === "shop";
     }
-    if (name === "lift-start") return step === "lift" || step === "rent";
+    if (name === "lift-start") return step === "lift" || step === "buy" || step === "box" || step === "unpack" || step === "shop";
     return false;
   }
 
@@ -423,11 +425,18 @@
   function introStep() {
     const i = state.intro;
     const need = R.TUTORIAL_NEED;
-    if (!i.seated && !driving) return "sit";
-    if (!i.groomed) return "groom";
-    if (R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "stock";
+    if (!i.letter) return "letter";
+    if (!driving && !nearMachine()) return "walk";
+    if (!i.groomed) {
+      if (!driving) return "sit";
+      if (!bladeDown) return "blade";
+      return "groom";
+    }
     if (!state.liftRunning) return "lift";
-    if (!i.shop) return "rent";
+    if (stockHave("ski") < need || stockHave("board") < need) return "buy";
+    if ((state.boxes || []).length) return "box";
+    if (R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "unpack";
+    if (!i.shop) return "shop";
     return "done";
   }
 
@@ -440,31 +449,51 @@
     return n;
   }
 
+  let letterOpen = false;
+  function openLetter() {
+    letterOpen = true;
+    const hold = document.getElementById("letter-hold");
+    const sheet = document.getElementById("letter");
+    if (hold) hold.hidden = true;
+    if (sheet) sheet.hidden = false;
+    if (document.exitPointerLock) document.exitPointerLock();
+  }
+  function closeLetter() {
+    letterOpen = false;
+    if (state.intro) state.intro.letter = true;
+    const sheet = document.getElementById("letter");
+    if (sheet) sheet.hidden = true;
+    briefSig = "";
+    persist();
+    paintBrief();
+  }
+  function paintLetterHold() {
+    const hold = document.getElementById("letter-hold");
+    const sheet = document.getElementById("letter");
+    const show = introOn() && state.intro && !state.intro.letter && !letterOpen && !promptsHidden;
+    if (hold) hold.hidden = !show;
+    if (sheet && !letterOpen) sheet.hidden = true;
+  }
+
   function nextPrompt() {
     const step = introStep();
     const need = R.TUTORIAL_NEED;
-    if (step === "sit") return "E — сесть на снегоход.";
-    if (step === "groom") {
-      if (!driving) return "E — сесть на снегоход.";
-      if (!bladeDown) return "F — опустить ковш.";
-      return "W — вверх по жёлтой полосе.";
-    }
-    if (step === "stock") {
-      const ski = stockHave("ski");
-      const board = stockHave("board");
-      const boxes = (state.boxes || []).length;
-      if (boxes && ski >= need && board >= need) return "E у стола — распаковать на стойку.";
-      if (ski < need || board < need) {
-        return "E — компьютер. Учебные лыжи " + ski + "/" + need + ", сноуборды " + board + "/" + need + ".";
-      }
-      return "E у стола — распаковать на стойку.";
-    }
+    if (step === "letter") return "Нажмите E, чтобы открыть письмо.";
+    if (step === "walk") return "Подойдите к снегоходу.";
+    if (step === "sit") return "E — сесть. F — опустить ковш.";
+    if (step === "blade") return "F — опустить ковш.";
+    if (step === "groom") return "Раскатайте склон там, где жёлтые линии.";
     if (step === "lift") {
       return state.liftRepaired
         ? "E у башни — запустить подъёмник."
-        : "E у башни — починить и запустить, 100 ★.";
+        : "E у башни — запустить подъёмник, 100 ★.";
     }
-    if (step === "rent") return "E у стойки — открыть прокат.";
+    if (step === "buy") {
+      return "Купите лыжи на компьютере. Ещё сноуборды " + stockHave("board") + "/" + need + ".";
+    }
+    if (step === "box") return "Коробка на столе. E — распаковать на стойку.";
+    if (step === "unpack") return "E у стола — разложите пары на стойку.";
+    if (step === "shop") return "E у стойки — откройте магазин.";
     return "E — выдать пару. К ней прибавляется пропуск.";
   }
 
@@ -485,9 +514,12 @@
 
   function paintBrief() {
     if (!els.brief) return;
+    paintLetterHold();
     if (promptsHidden || !introOn()) {
       els.brief.hidden = true;
       if (els.mark) els.mark.hidden = true;
+      const hold = document.getElementById("letter-hold");
+      if (hold) hold.hidden = true;
       return;
     }
     if (!state.intro.started) {
@@ -506,14 +538,22 @@
     briefSig = sig;
     const need = R.TUTORIAL_NEED;
     const items = [
-      ["sit", "E — сесть"],
-      ["groom", "F, затем W по жёлтой полосе"],
-      ["stock", "E — компьютер, лыжи " + R.rackCount(state, "ski") + "/" + need + " · сноуборды " + R.rackCount(state, "board") + "/" + need],
-      ["lift", "E — башня, 100 ★"],
-      ["rent", "E — открыть прокат"],
+      ["walk", "Подойдите к снегоходу"],
+      ["sit", "Сядьте и опустите ковш"],
+      ["groom", "Раскатайте склон по жёлтым линиям"],
+      ["lift", "Запустите подъёмник"],
+      ["buy", "Купите лыжи"],
+      ["box", "Коробка приедет на стол"],
+      ["unpack", "Распакуйте на стойку"],
+      ["shop", "Откройте магазин"],
     ];
+    if (step === "letter") {
+      els.briefSteps.innerHTML = "";
+      return;
+    }
     const order = items.map(function (it) { return it[0]; });
-    const at = order.indexOf(step);
+    const shown = step === "blade" ? "sit" : step;
+    const at = order.indexOf(shown);
     els.briefSteps.innerHTML = items.map(function (it, idx) {
       const cls = idx < at ? "ok" : (idx === at ? "on" : "");
       return "<li class=\"" + cls + "\">" + esc(it[1]) + "</li>";
@@ -1337,10 +1377,16 @@
       return;
     }
     if (t.id === "tablet-close") { openTablet(false); return; }
-    if (t.dataset && t.dataset.tab) { tabletTab = t.dataset.tab; paintTablet(); return; }
-    if (t.dataset && t.dataset.act) {
-      if (t.dataset.act === "close-spot") { spot = null; hudSig = ""; paintSpot(); return; }
-      act(t.dataset.act, t.dataset.arg);
+    const tabBtnHit = t.closest ? t.closest("[data-tab]") : null;
+    if (tabBtnHit && tabBtnHit.dataset.tab) {
+      tabletTab = tabBtnHit.dataset.tab;
+      paintTablet();
+      return;
+    }
+    const actBtn = t.closest ? t.closest("[data-act]") : null;
+    if (actBtn && actBtn.dataset && actBtn.dataset.act) {
+      if (actBtn.dataset.act === "close-spot") { spot = null; hudSig = ""; paintSpot(); return; }
+      act(actBtn.dataset.act, actBtn.dataset.arg);
       return;
     }
     if (t.id === "reset") {
@@ -1387,11 +1433,12 @@
     if (introOn() && !state.intro.started) { startBrief(); return; }
     if (!introOn()) return;
     const step = introStep();
-    if (step === "sit") act("sit");
+    if (step === "letter") { if (letterOpen) closeLetter(); else openLetter(); return; }
+    if (step === "sit" || step === "blade") { if (!driving) act("sit"); else act("blade"); }
     else if (step === "groom") act("blade");
-    else if (step === "stock" && atTable() && (state.boxes || []).length) act("unpack");
+    else if ((step === "box" || step === "unpack") && atTable() && (state.boxes || []).length) act("unpack");
     else if (step === "lift") act("lift-start");
-    else if (step === "rent" && atCounter()) act("open-shop");
+    else if (step === "shop" && atCounter()) act("open-shop");
   }
 
   window.addEventListener("keydown", function (e) {
@@ -1421,6 +1468,11 @@
     if (code === "KeyF" || code === "KeyB" || key === "f" || key === "b") act("blade");
     if (code === "KeyG" || key === "g") act("drive");
     if (code === "KeyE" || key === "e") {
+      if (introOn() && state.intro && !state.intro.letter) {
+        if (letterOpen) closeLetter();
+        else openLetter();
+        return;
+      }
       if (driving || nearMachine()) act("sit");
       else if (atComputer()) {
         const opening = !tabletOpen;
@@ -1428,7 +1480,7 @@
         if (opening) say("Сели за компьютер");
       }
       else if (atTable() && (state.boxes || []).length) act("unpack");
-      else if (atCounter() && introOn() && introStep() === "rent") act("open-shop");
+      else if (atCounter() && introOn() && introStep() === "shop") act("open-shop");
       else if (atCounter() && state.queue[0]) act("serve");
       else if (atLift()) act("lift-start");
     }

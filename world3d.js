@@ -734,6 +734,9 @@
     // The flat pad remains the play slope. Terrain sits just under it and
     // rises past the far edge, which is where the mountains become visible.
     const shaibaDisks = [];
+    const shaibaWheels = [];
+    let shaibaLineModel = null;
+    let chairLineModel = null;
     let groomFullModel = null;
     let groomStripModel = null;
     let glowModel = null;
@@ -821,6 +824,20 @@
       return a1.y;
     }
     let liftTravel = 0;
+    loadResort("lift_shaiba_line.glb", function (model) {
+      if (!model) return;
+      model.position.copy(hillShift);
+      model.traverse(function (o) {
+        if (o.name && o.name.indexOf("shaiba_carrier_") === 0) {
+          o.userData.startZ = o.position.z;
+          shaibaDisks.push(o);
+        } else if (o.name && o.name.indexOf("shaiba_sheave") === 0) {
+          shaibaWheels.push(o);
+        }
+      });
+      shaibaLineModel = model;
+      scene.add(model);
+    });
     loadResort("lift_line.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
@@ -834,6 +851,8 @@
           yOff: o.position.y - cableY(o.position.z),
         });
       });
+      model.visible = false;
+      chairLineModel = model;
       scene.add(model);
     });
     loadResort("shop.glb", function (model) {
@@ -900,13 +919,19 @@
     loadResort("order_table.glb", function (model) {
       if (!model) return;
       model.traverse(function (o) {
-        if (!o.isMesh || !o.material) return;
-        const src = o.material;
-        o.material = src.clone();
-        o.material.transparent = false;
-        o.material.opacity = 1;
-        o.material.depthWrite = true;
-        o.material.side = THREE.DoubleSide;
+        if (!o.isMesh) return;
+        const src = Array.isArray(o.material) ? o.material[0] : o.material;
+        const color = src && src.color ? src.color.clone() : new THREE.Color(0x6b4228);
+        o.material = new THREE.MeshStandardMaterial({
+          color: color,
+          roughness: 0.72,
+          metalness: 0,
+          side: THREE.DoubleSide,
+          transparent: false,
+          opacity: 1,
+          depthWrite: true,
+          depthTest: true,
+        });
       });
       model.position.set(TABLE_POS.x, 0, TABLE_POS.z);
       scene.add(model);
@@ -1147,11 +1172,14 @@
         sk.position.set(sx, snowY(sx, sz), sz);
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
-      // Канатка на горе: кресла и подвесы lift_line едут, только когда
-      // механика шлёт opts.liftRunning. Новое утро останавливает их.
+      // На старте — только две таблетки. Кресла появляются с opts.lift >= 2;
+      // без поля уровня безопасный вид — шайба, как в SYNC.md.
       const liftOn = opts.liftRunning === true;
-      if (liftOn) liftTravel += 6 * 0.016;
-      else liftTravel = 0;
+      const liftLevel = typeof opts.lift === "number" ? Math.max(0, Math.min(4, Math.round(opts.lift))) : 0;
+      if (shaibaLineModel) shaibaLineModel.visible = liftLevel === 0;
+      if (chairLineModel) chairLineModel.visible = liftLevel >= 2;
+      if (liftOn && liftLevel >= 2) liftTravel += 6 * 0.016;
+      else if (!liftOn) liftTravel = 0;
       const span = 76;
       for (let ci = 0; ci < lineChairs.length; ci++) {
         const c = lineChairs[ci];
@@ -1170,12 +1198,14 @@
           if (pl.position.z < -26.2) pl.position.z = -7.8;
         }
       }
-      if (liftOn) {
+      if (liftOn && liftLevel === 0) {
         for (let di = 0; di < shaibaDisks.length; di++) {
           const disk = shaibaDisks[di];
           disk.position.z -= 1.1 * 0.016;
-          if (disk.position.z < -24) disk.position.z += 24;
+          if (disk.position.z < -70) disk.position.z = -12;
+          disk.position.y = snowY(disk.position.x, disk.position.z + hillShift.z) - hillShift.y;
         }
+        for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
       }
       // Серый покров горного склона тает по мере раскатки (groomPct 0..100).
       if (typeof opts.groomPct === "number") {
