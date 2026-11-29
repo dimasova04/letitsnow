@@ -151,8 +151,8 @@ def build_terrain():
         p.use_smooth = True
     return o
 
-# Белая выровненная полоса за ратраком (от y=46 до вершины)
-def build_strip(x=2.0, y0=46.0, y1=86.0, w=2.2):
+# Узкая стартовая лыжная полоса у снегохода; широкие трассы открываются позже.
+def build_strip(x=-5.4, y0=2.0, y1=24.0, w=2.2):
     verts = []
     n = 40
     for j in range(n + 1):
@@ -692,8 +692,10 @@ def build_lift(kind):
     lift_tower(root, 24, 0)
     for s in (-1, 1):
         cyl("cable", (s * 1.0, 12, 5.35), 0.02, 24.4, cableMat, root, (math.pi / 2, 0, 0))
-    for k in range(4):
-        y = 3 + k * 6
+    carrier_count = 2 if kind == "shaiba" else 4
+    for k in range(carrier_count):
+        # Два редких носителя на стартовой шайбе; каждый диск везёт одного гостя.
+        y = 4 + k * 12 if kind == "shaiba" else 3 + k * 6
         if kind == "shaiba":
             # Шайба: диск на палке, низко
             cyl("disk_stick", (1.0, y, 2.6), 0.025, 5.3, liftSteel, root)
@@ -967,6 +969,18 @@ for assetColl in (bedAssetColl, computerAssetColl, cabinetAssetColl):
 
 liftColls = {k: build_lift(k) for k in ("shaiba", "shvabra", "chairs", "gondola")}
 place_chairs_in_scene(liftColls["chairs"])
+# В стартовой сцене видна только одноместная шайба у подножия.
+# Остальные пролёты и кресельная линия сохранены для будущих улучшений и экспорта.
+liftColls["shaiba"].objects["lift_shaiba_root"].location = (0.6, 0, 0)
+for kind in ("shvabra", "chairs", "gondola"):
+    liftColls[kind].hide_viewport = True
+    liftColls[kind].hide_render = True
+lineRoot = bpy.data.objects["lift_line"]
+lineRoot.hide_viewport = True
+lineRoot.hide_render = True
+for lineObject in lineRoot.children_recursive:
+    lineObject.hide_viewport = True
+    lineObject.hide_render = True
 
 # Вся техника хранится отдельно; в стартовой локации виден только пустой гараж.
 garageColl = build_garage()
