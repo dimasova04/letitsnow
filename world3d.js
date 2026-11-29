@@ -185,6 +185,10 @@
     addBox(TABLE_POS.x, 0.75, TABLE_POS.z, 1.0, 0.06, 0.6, counterMat, true);
     meshParent = scene;
 
+    // Процедурный компьютер и полки — фолбэк, пока нет rest_room.glb.
+    const fallbackComputer = new THREE.Group();
+    scene.add(fallbackComputer);
+    meshParent = fallbackComputer;
     // Компьютер вместо планшета (SYNC.md «Обучение»): столик у задней стены
     // в той точке, где механика ловит E/Tab. Заказы и найм — только здесь.
     (function computerDesk() {
@@ -193,18 +197,18 @@
       addBox(x, 0.75, z, 0.9, 0.06, 0.5, counterMat, true);
       const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.06), mat(0x22262c));
       stand.position.set(x, 0.85, z - 0.05);
-      scene.add(stand);
+      fallbackComputer.add(stand);
       const screen = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.32, 0.03), mat(0x10161d, { roughness: 0.35 }));
       screen.position.set(x, 1.08, z - 0.07);
       screen.rotation.x = -0.1;
-      scene.add(screen);
+      fallbackComputer.add(screen);
       const glow = new THREE.Mesh(
         new THREE.BoxGeometry(0.46, 0.26, 0.006),
         mat(0x9fd6ff, { emissive: 0x9fd6ff, emissiveIntensity: 0.85, roughness: 0.4 })
       );
       glow.position.set(x, 1.08, z - 0.052);
       glow.rotation.x = -0.1;
-      scene.add(glow);
+      fallbackComputer.add(glow);
       addBox(x, 0.79, z - 0.24, 0.36, 0.02, 0.15, mat(0x22262c), false);
     })();
 
@@ -213,6 +217,7 @@
     const AWARD_POS = { x: -2.15, z: 5.9 };
     addBox(AWARD_POS.x, 1.55, AWARD_POS.z, 1.1, 0.05, 0.26, mat(0x5c3a2c), true);
     addBox(AWARD_POS.x, 2.05, AWARD_POS.z, 1.1, 0.05, 0.26, mat(0x5c3a2c), true);
+    meshParent = scene;
     const awardSki = [], awardBoard = [];
     function makeCup(board) {
       const g = new THREE.Group();
@@ -266,7 +271,7 @@
     mountain(2, -48, 22, 12);
     mountain(16, -40, 14, 8);
     meshParent = fallbackPines;
-    for (let i = 0; i < 9; i++) pine(-8 + (i % 5) * 3.4, -6 - i * 1.7, 0.7 + (i % 3) * 0.25);
+    fallbackPines.visible = false;
     meshParent = scene;
 
     const lift = new THREE.Group();
@@ -284,6 +289,7 @@
     const liftPlatters = [];
     for (let i = 0; i < 6; i++) liftPlatters.push(platter(lift, 1.6, -8 - i * 3.1));
     scene.add(lift);
+    lift.visible = false;
 
     // Машины: 5 уровней прогрессии (SYNC.md). GLB-модели из
     // assets/machines/machine_0..4.glb (нос на -Z, pivot на земле) грузятся
@@ -291,7 +297,7 @@
     // фолбэк. Старое булево opts.machine продолжает работать без machineLevel.
     const machineAnchor = new THREE.Group();
     machineAnchor.position.set(-5.4, 0, -1.1);
-    machineAnchor.rotation.y = 0.5;
+    machineAnchor.rotation.y = -Math.PI / 2;
     scene.add(machineAnchor);
 
     const sled = snowmobile();
@@ -439,8 +445,8 @@
           "assets/machines/machine_" + level + ".glb",
           function (gltf) {
             const m = gltf.scene;
-            // Нос GLB смотрит на -Z; поворачиваем как старый снегоход (нос на -X).
-            m.rotation.y = Math.PI / 2;
+            // Экспорт кладёт нос на +Z. −π/2 ставит его на −X якоря, как у процедурного снегохода.
+            m.rotation.y = -Math.PI / 2;
             m.visible = false;
             m.traverse(function (o) {
               if (o.isMesh) {
@@ -771,15 +777,12 @@
       orderBoxTpl = model;
       while (orderBoxes.length) scene.remove(orderBoxes.pop());
     });
-    loadResort("lift_shaiba.glb", function (model) {
+    // Нижний бугель не ставим: рабочий подъёмник — lift_line на горе.
+    loadResort("rest_room.glb", function (model) {
       if (!model) return;
-      model.position.set(0.6, 0, -7);
-      model.traverse(function (o) {
-        if (o.name && o.name.indexOf("disk") === 0) shaibaDisks.push(o);
-        if (o.isMesh) o.userData.kind = "lift";
-      });
+      model.position.set(7.2, 0, 2.5);
       scene.add(model);
-      lift.visible = false;
+      fallbackComputer.visible = false;
     });
     loadResort("character.glb", function (model) {
       if (!model) return;
@@ -800,21 +803,7 @@
       boardTpl = model;
       while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
     });
-    const pineFiles = ["pine_0.glb", "pine_1.glb", "pine_2.glb"];
-    const pineModels = [null, null, null];
-    pineFiles.forEach(function (file, idx) {
-      loadResort(file, function (model) {
-        if (!model) return;
-        pineModels[idx] = model;
-        if (pineModels.some(function (m) { return !m; })) return;
-        fallbackPines.visible = false;
-        for (let i = 0; i < 9; i++) {
-          const tree = pineModels[i % 3].clone(true);
-          tree.position.set(-8 + (i % 5) * 3.4, 0, -6 - i * 1.7);
-          scene.add(tree);
-        }
-      });
-    });
+    // Сосны у крыльца не ставим: они перекрывали выход на гору.
 
     function frame(opts) {
       clock.t += 0.016;
@@ -826,19 +815,27 @@
         // yaw = 0 — нос на -Z, нос смотрит на (-sin yaw, 0, -cos yaw)
         // (та же конвенция, что у FPS-камеры).
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
+        const gy = typeof drive.y === "number" ? drive.y : 0;
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-        look.set(drive.x - fx * 4.8, 2.3, drive.z - fz * 4.8);
+        look.set(drive.x - fx * 11, gy + 6.4, drive.z - fz * 11);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
         else chasePos.lerp(look, 1 - Math.exp(-0.016 * 7));
         camera.position.copy(chasePos);
-        look.set(drive.x + fx * 1.6, 1.0, drive.z + fz * 1.6);
+        look.set(drive.x + fx * 8, gy + 1.6, drive.z + fz * 8);
         camera.lookAt(look);
       } else if (opts.camera && typeof opts.camera.x === "number") {
         chaseInit = false;
-        // FPS pose from mechanics (yaw around Y, pitch around X, YXZ order).
-        camera.position.set(opts.camera.x, opts.camera.y, opts.camera.z);
+        const yaw = opts.camera.yaw || 0;
+        const pitch = opts.camera.pitch || 0;
+        const indoors = (opts.camera.z > 0.35 && Math.abs(opts.camera.x) < 4.2) ||
+          (opts.camera.x > 4.3 && opts.camera.x < 10 && opts.camera.z > 0.1 && opts.camera.z < 5.1);
+        const back = indoors ? 1.15 : 5.4;
+        const extra = indoors ? 0.55 : 2.8;
+        const lx = -Math.sin(yaw);
+        const lz = -Math.cos(yaw);
+        camera.position.set(opts.camera.x - lx * back, (opts.camera.y || 1.62) + extra, opts.camera.z - lz * back);
         camera.rotation.order = "YXZ";
-        camera.rotation.set(opts.camera.pitch || 0, opts.camera.yaw || 0, 0);
+        camera.rotation.set(pitch, yaw, 0);
       } else {
         chaseInit = false;
         const key = mode === "drive" ? (opts.driveDir < 0 ? "driveDown" : "driveUp") : mode;
@@ -910,14 +907,15 @@
       // на своём месте в гараже (пока механика не шлёт garageBays — у магазина).
       if (drive) {
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
-        machineAnchor.position.set(drive.x, 0, drive.z);
+        const gy = typeof drive.y === "number" ? drive.y : 0;
+        machineAnchor.position.set(drive.x, gy, drive.z);
         machineAnchor.rotation.y = yaw - Math.PI / 2; // нос на (-sin yaw, 0, -cos yaw)
       } else if (activeBay >= 0) {
         machineAnchor.position.set(GARAGE_X, 0, baySlots[activeBay].position.z);
         machineAnchor.rotation.y = Math.PI; // носом к фасаду гаража
       } else {
         machineAnchor.position.set(-5.4, 0, -1.1);
-        machineAnchor.rotation.y = 0.5;
+        machineAnchor.rotation.y = -Math.PI / 2;
       }
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
       const bladeTarget = drive && drive.bladeDown ? 1 : 0;
@@ -1369,6 +1367,21 @@
       return pivot;
     }
 
+    function snowY(x, z) {
+      const by = -z - 40;
+      if (by <= 0.4) return 0;
+      const t = Math.max(0, Math.min(1, by / 90));
+      let base = 14 * t * t * (3 - 2 * t);
+      if (Math.abs(x) > 15) {
+        const bank = Math.min(3, (Math.abs(x) - 15) * 0.18);
+        base += bank * (0.6 + 0.4 * Math.sin(by * 0.09 + x * 0.05));
+      }
+      if (!(Math.abs(x) < 14 && by > 0 && by < 90)) {
+        base += 0.22 * Math.sin(x * 0.6) * Math.sin(by * 0.45);
+      }
+      return Math.max(0, base - 0.35);
+    }
+
     function syncStrips(list) {
       const n = Math.min(list.length, 160);
       while (stripPool.length < n) {
@@ -1382,11 +1395,9 @@
         if (i < n) {
           const s = list[i] || {};
           m.visible = true;
-          m.position.set(
-            typeof s.x === "number" ? s.x : 0,
-            0.03 + (i % 16) * 0.0005,
-            typeof s.z === "number" ? s.z : 0
-          );
+          const sx = typeof s.x === "number" ? s.x : 0;
+          const sz = typeof s.z === "number" ? s.z : 0;
+          m.position.set(sx, snowY(sx, sz) + 0.06, sz);
           m.scale.set(Math.max(0.05, s.w || 1), 1, Math.max(0.05, s.l || 1));
         } else {
           m.visible = false;

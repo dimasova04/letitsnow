@@ -160,6 +160,48 @@ canvas {
 #brief-steps li.on { color: var(--lamp); }
 #brief-steps li.ok { color: #9ddead; }
 #brief-actions, .prompt-keys { margin: 4px 0 0; color: #5c6b62; font-size: 11px; }
+#computer-prompt {
+  position: absolute;
+  z-index: 5;
+  left: 12px;
+  bottom: 42px;
+  width: min(280px, calc(100vw - 24px));
+  margin: 0;
+  padding: 6px 8px;
+  color: #fff6ea;
+  background: rgba(20, 16, 18, 0.82);
+  border: 1px solid #6a5144;
+  border-radius: 6px;
+  font-size: 12px;
+  pointer-events: none;
+}
+#computer-prompt[hidden] { display: none !important; }
+.resort-map { display: grid; gap: 4px; margin-bottom: 8px; }
+.map-slope {
+  position: relative;
+  height: 120px;
+  background: linear-gradient(#d5dee6, #9aa8b4);
+  border-radius: 8px;
+}
+.map-lift {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  bottom: 8px;
+  width: 4px;
+  background: #2a3138;
+}
+.map-slope b { position: absolute; right: 28px; top: 8px; font-size: 12px; }
+.map-shop {
+  height: 28px;
+  border-radius: 6px;
+  background: #4a2c1c;
+  color: #fff6ea;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+}
 #brief-actions button,
 #intro-go,
 .prompt-x {
@@ -355,6 +397,8 @@ canvas {
   align-items: center;
   padding: 10px 12px;
 }
+#tablet-tabs { flex-wrap: wrap; }
+#tablet-tabs button { font-size: 12px; }
 
 .tablet-head { border-bottom: 2px solid #3a2a22; }
 .tablet-head span { color: #c8b4a4; flex: 1; }

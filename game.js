@@ -42,6 +42,7 @@
     briefSteps: document.getElementById("brief-steps"),
     briefActions: document.getElementById("brief-actions"),
     mark: document.getElementById("intro-mark"),
+    computerPrompt: document.getElementById("computer-prompt"),
   };
 
   let state = loadState();
@@ -49,9 +50,10 @@
   const WALK = 3.4;
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
   const TABLE = { x: -1.55, z: 2.35 };
-  const COMPUTER = { x: -2.15, z: 5.45 };
-  const LIFT_POS = { x: 1.6, z: -7 };
-  const SLOPE_RECT = { x0: -15, x1: 15, z0: -48, z1: -4 };
+  const COMPUTER = { x: 5.75, z: 3.15 };
+  const LIFT_POS = { x: 18, z: -42 };
+  // One wide run on the mountain, beside the chair lift (x ≈ 18). Not the flat pad.
+  const SLOPE_RECT = { x0: -14, x1: 22, z0: -118, z1: -44 };
   function spawnCam() {
     if (state.intro && !state.intro.done) {
       return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
@@ -173,7 +175,7 @@
   }
   function atTable() { return nearPoint(TABLE, 1.45); }
   function atComputer() { return nearPoint(COMPUTER, 1.35); }
-  function atLift() { return nearPoint(LIFT_POS, 3); }
+  function atLift() { return nearPoint(LIFT_POS, 5); }
   function walkable(x, z) {
     // Shop floor, behind the slope-facing wall.
     if (z >= 0.4 && z <= 5.85 && Math.abs(x) <= 3.35) {
@@ -184,12 +186,28 @@
     if (Math.abs(x) <= 0.7 && z > -0.15 && z < 0.6) return true;
     if (Math.abs(x) <= 1.25 && z >= -1.75 && z <= 0.02) return true;
     if (z > -0.08 && z < 0.4 && Math.abs(x) <= 3.75) return false;
-    if (z <= 0.25 && z >= -51 && Math.abs(x) <= 20) return true;
+    // Rest room beside the shop, open toward the slope.
+    if (x >= 4.5 && x <= 9.9 && z >= 0.15 && z <= 4.75) return true;
+    if (z <= 0.25 && z >= -125 && Math.abs(x) <= 24) return true;
     return false;
+  }
+  function groundY(x, z) {
+    const by = -z - 40;
+    if (by <= 0.4) return 0;
+    const t = Math.max(0, Math.min(1, by / 90));
+    let base = 14 * t * t * (3 - 2 * t);
+    if (Math.abs(x) > 15) {
+      const bank = Math.min(3, (Math.abs(x) - 15) * 0.18);
+      base += bank * (0.6 + 0.4 * Math.sin(by * 0.09 + x * 0.05));
+    }
+    if (!(Math.abs(x) < 14 && by > 0 && by < 90)) {
+      base += 0.22 * Math.sin(x * 0.6) * Math.sin(by * 0.45);
+    }
+    return Math.max(0, base - 0.35);
   }
   function inDrive(x, z) {
     if (x >= SLOPE_RECT.x0 && x <= SLOPE_RECT.x1 && z >= SLOPE_RECT.z0 && z <= SLOPE_RECT.z1) return true;
-    if (Math.abs(x) <= 16 && z <= -0.5 && z >= SLOPE_RECT.z1) return true;
+    if (Math.abs(x) <= 22 && z <= -0.5 && z >= SLOPE_RECT.z1) return true;
     return false;
   }
   function resetPass() {
@@ -329,7 +347,7 @@
     if (introOn()) {
       state.intro.seated = true;
       state.intro.left = true;
-      state.intro.msg = "Вы за машиной. Опустите ковш (F) и закройте серый склон белыми полосами. На 99% можно открывать магазин.";
+      state.intro.msg = "Вы за машиной. Нос смотрит на гору. Ковш F, белые полосы — на склоне у подъёмника. На 99% можно открывать магазин.";
     }
   }
 
@@ -438,7 +456,10 @@
     els.cash.textContent = stars(state.cash);
     if (els.hint && !els.hint.dataset.set) {
       els.hint.dataset.set = "1";
-      els.hint.textContent = "Старт у снегохода. WASD и мышь — шаг и взгляд. E — сесть, компьютер, стол или подъёмник. F — ковш. Заказы и найм — на компьютере в комнате отдыха.";
+      els.hint.textContent = "H — подсказки. У компьютера в комнате отдыха: E — сесть. WASD не останавливается.";
+    }
+    if (els.computerPrompt) {
+      els.computerPrompt.hidden = promptsHidden || tabletOpen || driving || !atComputer();
     }
     if (els.bannerBox) els.bannerBox.hidden = true;
     if (!promptsHidden && state.phase === "groom" && !introOn()) {
@@ -490,10 +511,11 @@
 
   function paintTablet() {
     const names = [
-      ["shop", "Заказы"],
-      ["chart", "Доход"],
-      ["staff", "Найм"],
-      ["upgrades", "Улучшения"],
+      ["shop", "Магазин лыж"],
+      ["map", "Карта курорта"],
+      ["staff", "Найм персонала"],
+      ["awards", "Достижения"],
+      ["fuji", "Горнолыжный курорт Япония Фудзияма"],
     ];
     els.tabs.innerHTML = names.map(function (n) {
       return '<button type="button" data-tab="' + n[0] + '" aria-pressed="' + (tabletTab === n[0]) + '">' + n[1] + "</button>";
@@ -513,14 +535,30 @@
         );
       }).join("");
       html += row("Пропуск на подъёмник", "билет " + stars(v.passPrice) + " · мест " + state.passes.length + "/" + v.lift.cap, "");
-    } else if (tabletTab === "chart") {
-      const max = Math.max(1, ...buckets);
-      html = "<p>Последние минуты, ★ за 4 секунды. Сейчас около " + stars(v.rate * 60) + "/мин, если склон открыт.</p>";
-      html += '<div class="chart">' + (buckets.length ? buckets : [0]).map(function (n) {
-        return '<i style="height:' + Math.max(4, Math.round(n / max * 120)) + 'px"></i>';
-      }).join("") + "</div>";
-      html += row("Заработано за всё время", stars(state.earned), "");
-      html += row("На этом курорте", stars(state.earnedHere), "");
+      html += row(v.shop.name, "Окошко растёт вместе с курортом", v.shopCost ? btn("shop", "", "Расширить · " + stars(v.shopCost), state.cash < v.shopCost) : "");
+    } else if (tabletTab === "map") {
+      const lift = v.lift;
+      const nextLift = v.nextLift;
+      html = '<div class="resort-map" aria-label="Карта курорта">' +
+        '<div class="map-slope"><i class="map-lift"></i><b>' + esc(lift.name) + "</b></div>" +
+        '<div class="map-shop">Магазин</div></div>';
+      html += row(
+        "Подъёмник на карте",
+        "тип " + lift.name + " · скорость " + (lift.speed || 0).toFixed(1) + " м/с · мест " + lift.cap,
+        ""
+      );
+      if (nextLift) {
+        html += row(
+          "Следующий подъёмник",
+          "тип " + nextLift.name + " · скорость " + (nextLift.speed || 0).toFixed(1) + " м/с · мест " + nextLift.cap,
+          v.liftRepaired && v.liftCost ? btn("lift", "", "Открыть · " + stars(v.liftCost), state.cash < v.liftCost) : "Сначала почините его на горе."
+        );
+      }
+      html += row(
+        "Автозапуск",
+        v.liftAutostart ? "По утрам подъёмник включается сам." : "Иначе каждое утро он стоит, пока не выйдете к нему.",
+        v.liftAutostart ? "" : btn("autostart", "", "Купить · " + stars(v.autostartCost), !v.liftRepaired || state.cash < v.autostartCost)
+      );
     } else if (tabletTab === "staff") {
       const jobs = [
         ["sellers", "Продавцы", "Сами выдают прокат, пропуска и тренеров", state.staff.sellers, v.staffCost.sellers, v.staffCap.sellers],
@@ -534,39 +572,23 @@
           (j[3] ? btn("fire", j[0], "Снять", false) : "");
         return row(j[1] + " · " + j[3], j[2], buttons);
       }).join("");
+    } else if (tabletTab === "awards") {
+      const earned = R.ACHIEVEMENTS.filter(function (a) { return !!state.ach[a.id]; });
+      html = earned.length
+        ? "<ul class=\"ach\">" + earned.map(function (a) {
+          return '<li class="on">★ ' + esc(a.text) + "</li>";
+        }).join("") + "</ul>"
+        : "<p>Пока пусто. Кубки появятся здесь, когда касса их засчитает.</p>";
     } else {
-      html = row(v.shop.name, "Окошко растёт вместе с курортом", v.shopCost ? btn("shop", "", "Расширить · " + stars(v.shopCost), state.cash < v.shopCost) : "");
-      const nextMachine = v.machineLevel < R.MACHINE.length - 1 ? R.MACHINE[v.machineLevel + 1] : null;
-      html += row(
-        v.machine.name,
-        v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м · прокачка " + v.machineUp + "/" + v.machineUps + ". Утро силами машины около " + (isFinite(v.groomSeconds) ? Math.round(v.groomSeconds) + " с" : "—"),
-        (v.tuneCost ? btn("tune", "", "Прокачать · " + stars(v.tuneCost), state.cash < v.tuneCost) : "") +
-          (v.machineCost && nextMachine ? btn("machine", "", nextMachine.name + " · " + stars(v.machineCost), state.cash < v.machineCost) : "")
-      );
-      html += row(
-        v.lift.name,
-        v.liftRunning
-          ? "Подъёмник запущен, мест " + v.lift.cap + (v.nextLift ? ". Дальше можно открыть «" + v.nextLift.name + "»" : ". Утром он встанет, если нет автозапуска.")
-          : (v.liftRepaired ? "Починен, но сейчас стоит. Запуск — снаружи у подъёмника." : "Один подъёмник, он ещё не починен. Снаружи это стоит 100 ★."),
-        v.liftRepaired && v.liftCost ? btn("lift", "", "Открыть · " + stars(v.liftCost), state.cash < v.liftCost) : ""
-      );
-      html += row(
-        "Автозапуск",
-        v.liftAutostart ? "По утрам подъёмник включается сам." : "Иначе каждое утро он стоит, пока не выйдете к нему.",
-        v.liftAutostart ? "" : btn("autostart", "", "Купить · " + stars(v.autostartCost), !v.liftRepaired || state.cash < v.autostartCost)
-      );
-      if (v.nextResort) {
-        const ready = R.canPrestige(state);
-        html += row(
-          "Переезд в «" + v.nextResort.name + "»",
-          "Прогресс днями: " + state.day + " из " + v.goal + ". Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + ". Склон " + v.slope + " → " + v.nextResort.slope + " м. Касса начнётся заново, бонус останется.",
-          btn("prestige", "", ready ? "Переехать" : "Ещё " + daysLabel(Math.max(0, v.goal - state.day + 1)), !ready)
-        );
-      }
-      html += "<ul class=\"ach\">" + R.ACHIEVEMENTS.map(function (a) {
-        const on = !!state.ach[a.id];
-        return '<li class="' + (on ? "on" : "") + '">' + (on ? "★ " : "· ") + esc(a.text) + "</li>";
-      }).join("") + "</ul>";
+      const ready = R.canPrestige(state);
+      const price = v.moveCost || 0;
+      html = v.nextResort
+        ? row(
+          "Горнолыжный курорт Япония Фудзияма",
+          "Цена " + stars(price) + ". День " + state.day + " из " + v.goal + ". Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + ". Сцена Фудзи ещё не строится: покупка только переносит кассу.",
+          btn("prestige", "", "Купить · " + stars(price), !ready || state.cash < price)
+        )
+        : "<p>Сеть курортов пройдена. Новой горы за эту цену нет.</p>";
     }
     els.body.innerHTML = html;
   }
@@ -917,7 +939,7 @@
       queue: state.queue.length,
       injuries: state.injuries,
       name: (state.baseName || "Прокат").trim() || "Прокат",
-      camera: { x: cam.x, y: EYE, z: cam.z, yaw: cam.yaw, pitch: cam.pitch },
+      camera: { x: cam.x, y: groundY(cam.x, cam.z) + EYE, z: cam.z, yaw: cam.yaw, pitch: cam.pitch },
       rentals: rentals,
       boxes: boxes,
       awards: R.awardCups(state),
@@ -934,6 +956,7 @@
         x: drivePose.x,
         z: drivePose.z,
         yaw: drivePose.yaw,
+        y: groundY(drivePose.x, drivePose.z),
         bladeDown: bladeDown,
       };
     }
@@ -1200,7 +1223,11 @@
     if (code === "KeyG" || key === "g") act("drive");
     if (code === "KeyE" || key === "e") {
       if (driving || nearMachine()) act("sit");
-      else if (atComputer()) openTablet(!tabletOpen);
+      else if (atComputer()) {
+        const opening = !tabletOpen;
+        openTablet(opening);
+        if (opening) say("Сели за компьютер");
+      }
       else if (atTable() && (state.boxes || []).length) act("unpack");
       else if (atCounter() && state.queue[0]) act("serve");
       else if (atLift()) { spot = spot === "lift" ? null : "lift"; hudSig = ""; paintSpot(); }
@@ -1236,7 +1263,7 @@
     act: act,
     go: function (id) {
       if (id === "groomer") { cam.x = PARK.x + 1.2; cam.z = PARK.z; }
-      else if (id === "lift") { cam.x = 1.6; cam.z = -6; }
+      else if (id === "lift") { cam.x = LIFT_POS.x; cam.z = LIFT_POS.z + 2; }
       else { cam.x = 2.55; cam.z = 5.05; }
     },
     get playerX() { return cam.x; },

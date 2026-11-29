@@ -43,12 +43,14 @@
   GEAR_LIST.forEach(function (g) { GEAR[g.id] = g; });
 
   const LIFTS = [
-    { name: "Верёвка", cap: 4, cost: 0 },
-    { name: "Бугель", cap: 9, cost: 5600 },
-    { name: "Кресло", cap: 16, cost: 21000 },
-    { name: "Гондола", cap: 28, cost: 84000 },
-    { name: "Скоростной", cap: 42, cost: 320000 },
+    { name: "Верёвка", cap: 4, cost: 0, speed: 1.2 },
+    { name: "Бугель", cap: 9, cost: 5600, speed: 1.8 },
+    { name: "Кресло", cap: 16, cost: 21000, speed: 2.6 },
+    { name: "Гондола", cap: 28, cost: 84000, speed: 3.4 },
+    { name: "Скоростной", cap: 42, cost: 320000, speed: 4.8 },
   ];
+  // Star price of the next resort. Index is the resort you leave.
+  const MOVE_COST = [24000, 96000, 280000, 720000, 1500000];
   // First time the slope hits 99%. 100 of this turns on the one starting lift.
   const GROOM_REWARD = 1000;
   const LIFT_REPAIR = 100;
@@ -419,8 +421,8 @@
     const u = age / RENTAL_HOLD;
     const lane = r.lane || 0;
     const door = { x: 0.15 + lane * 0.15, z: -0.6 };
-    const base = { x: 1.6 + lane, z: -7 };
-    const top = { x: 1.6 + lane, z: -24 };
+    const base = { x: 16 + lane, z: -46 };
+    const top = { x: 16 + lane, z: -100 };
     const cuts = [0, 0.15, 0.32, 0.50, 0.67, 0.85, 1];
     const pts = [door, base, top, base, top, base, door];
     const phases = ["toLift", "up", "down", "up", "down", "back"];
@@ -1048,6 +1050,11 @@
     return events;
   }
 
+  function moveCost(state) {
+    if (!state || state.resort >= RESORTS.length - 1) return 0;
+    return MOVE_COST[state.resort] || MOVE_COST[MOVE_COST.length - 1];
+  }
+
   function canPrestige(state) {
     return state.resort < RESORTS.length - 1 && state.day > goalFor(state.resort);
   }
@@ -1058,6 +1065,12 @@
       events.push({ type: "nope", text: "Рано переезжать" });
       return events;
     }
+    const price = moveCost(state);
+    if (state.cash < price) {
+      events.push({ type: "nope", text: "Нужно " + price + " ★" });
+      return events;
+    }
+    state.cash -= price;
     const next = state.resort + 1;
     const keep = {
       earned: state.earned,
@@ -1301,6 +1314,7 @@
       autostartCost: state.liftAutostart ? 0 : AUTOSTART_COST,
       liftRepair: LIFT_REPAIR,
       liftCost: state.liftRepaired ? nextLiftCost(state) : 0,
+      moveCost: moveCost(state),
       boxes: (state.boxes || []).map(function (b) { return { id: b.id, color: b.color }; }),
       awards: awardCups(state),
       tutorialNeed: TUTORIAL_NEED,
@@ -1501,11 +1515,17 @@
     const moved = freshState();
     moved.day = goalFor(0) + 1;
     moved.earnedHere = 4000;
-    moved.cash = 4000;
+    moved.cash = 40000;
     moved.pairs.ski1 = 5;
     moved.lift = 2;
     const pev = prestige(moved);
     assert(moved.resort === 1, "prestige reaches Fuji");
+    assert(moved.cash === 0, "the new resort starts with an empty till");
+    const poor = freshState();
+    poor.day = goalFor(0) + 1;
+    poor.cash = MOVE_COST[0] - 1;
+    prestige(poor);
+    assert(poor.resort === 0, "Fuji stays locked without the price");
     assert(moved.shop === 1, "second place is already a counter");
     assert(moved.pairs.ski1 === 1 && moved.lift === 0, "stock and lift reset");
     assert(Math.abs(payoutMult(moved) - networkMult(1)) < 0.02, "bonus shown after the move");
