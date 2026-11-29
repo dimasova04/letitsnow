@@ -237,6 +237,42 @@ canvas {
 #spot button { margin: 4px 4px 0 0; }
 #spot button.primary { background: var(--magenta); border-color: #ff7ab8; color: white; }
 
+/* Шкала подготовки склона: значение приходит в opts.groomPct, рисует графика. */
+#groom-meter {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(20, 16, 18, 0.92);
+  border: 2px solid var(--lamp);
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: var(--snow);
+  font-size: 13px;
+}
+#groom-meter .gm-title { color: var(--lamp); font-weight: 700; }
+#groom-meter .gm-bar {
+  width: 150px;
+  height: 10px;
+  background: #2c384a;
+  border-radius: 6px;
+  overflow: hidden;
+}
+#groom-meter .gm-bar i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #d5e4f2, #ffffff);
+  transition: width 0.2s ease;
+}
+#groom-meter b { min-width: 44px; text-align: right; }
+#groom-meter.done { border-color: #9ddead; }
+#groom-meter.done .gm-title { color: #9ddead; }
+#groom-meter.done b { color: #9ddead; }
+
 .walk {
   display: flex;
   gap: 8px;
@@ -265,7 +301,8 @@ canvas {
 #spot[hidden],
 #bubble[hidden],
 #banner[hidden],
-#brief[hidden] {
+#brief[hidden],
+#groom-meter[hidden] {
   display: none !important;
 }
 

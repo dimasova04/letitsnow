@@ -20,6 +20,15 @@
 
     const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.08, 120);
     const clock = { t: 0, name: "" };
+    // Следящая камера поездки (opts.drive) и плавность ковша (drive.bladeDown).
+    const chasePos = new THREE.Vector3();
+    let chaseInit = false;
+    let bladeT = 0;
+    // Шкала раскатки #groom-meter: механика шлёт opts.groomPct, графика
+    // только рисует шкалу (SYNC.md, «Поездка на ратраке»).
+    const gmEl = typeof document !== "undefined" ? document.getElementById("groom-meter") : null;
+    const gmFill = typeof document !== "undefined" ? document.getElementById("groom-fill") : null;
+    const gmPct = typeof document !== "undefined" ? document.getElementById("groom-pct") : null;
 
     const wood = woodTexture("#c49a6c", "#6a3e24", "#e7c39a");
     const woodDark = woodTexture("#7a4a2c", "#3e2416", "#c48a55");
@@ -38,6 +47,11 @@
     const wallMat = mat(0xffffff, { map: woodDark, roughness: 0.7 });
     const counterMat = mat(0xffffff, { map: wood, roughness: 0.5 });
     const snowMat = mat(0xffffff, { map: snow, roughness: 0.92 });
+    // Склон — отдельным материалом: до открытия проката серый (снег не
+    // подготовлен), белеет в фазе open (SYNC.md, «Поездка на ратраке»).
+    const slopeMat = mat(0xffffff, { map: snow, roughness: 0.97 });
+    const slopeGrey = new THREE.Color(0x8e99a6);
+    const slopeWhite = new THREE.Color(0xffffff);
     const pineMat = mat(0x1f4d34, { roughness: 0.9 });
     const rockMat = mat(0xd7e4ee, { roughness: 0.85 });
 
@@ -86,7 +100,7 @@
       scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up));
     }
 
-    addBox(0, -0.05, -18, 80, 0.1, 70, snowMat, false);
+    addBox(0, -0.05, -18, 80, 0.1, 70, slopeMat, false);
     addBox(0, 0.02, 3.1, 7.2, 0.06, 6.2, floorMat, true);
 
     // Walls with a big front window facing the slope.
@@ -167,6 +181,7 @@
     const groomer = groomerMachine();
     groomer.visible = false;
     machineAnchor.add(groomer);
+    const fbBlade = groomer.userData.blade; // ковш процедурного фолбэка
 
     // Свежая «кордуанная» полоса раскатки на склоне: ширина — из opts.groomWidth
     // (метры), иначе по уровню машины (SYNC.md).
@@ -176,7 +191,21 @@
     scene.add(corduroy);
 
     const machineModels = [null, null, null, null, null];
+    // Pivot-группы рабочего органа (ковш ратраков / волокуша снегохода).
+    const machineBlades = [null, null, null, null, null];
     let machineActiveLevel = -2; // -2: старый режим (поле machine), иначе 0..4
+
+    // Выровненные полосы за ратраком (opts.strips, SYNC.md): полный снимок
+    // каждый кадр, пул белых плоскостей поверх серого склона.
+    const stripsRoot = new THREE.Group();
+    scene.add(stripsRoot);
+    const stripPool = [];
+    const stripGeo = new THREE.PlaneGeometry(1, 1);
+    stripGeo.rotateX(-Math.PI / 2);
+    const stripMat = new THREE.MeshStandardMaterial({
+      color: 0xf6fafd, roughness: 0.95, transparent: true, opacity: 0.96,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    });
     for (let lv = 0; lv < 5; lv++) {
       (function (level) {
         if (!THREE.GLTFLoader) return; // loader не подключён — только фолбэк
@@ -194,6 +223,7 @@
               }
             });
             machineModels[level] = m;
+            machineBlades[level] = makeWorkPivot(m, level === 1 ? "drag" : "blade");
             machineAnchor.add(m);
           },
           undefined,
@@ -291,12 +321,28 @@
     function frame(opts) {
       clock.t += 0.016;
       const mode = opts.mode || "counter";
-      if (opts.camera && typeof opts.camera.x === "number") {
+      // Поездка на ратраке: opts.drive задаёт позу машины, камера — от
+      // третьего лица и следит за ней (SYNC.md).
+      const drive = (opts.drive && typeof opts.drive.x === "number" && typeof opts.drive.z === "number") ? opts.drive : null;
+      if (drive) {
+        // yaw = 0 — нос на -Z, нос смотрит на (-sin yaw, 0, -cos yaw)
+        // (та же конвенция, что у FPS-камеры).
+        const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
+        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        look.set(drive.x - fx * 4.8, 2.3, drive.z - fz * 4.8);
+        if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
+        else chasePos.lerp(look, 1 - Math.exp(-0.016 * 7));
+        camera.position.copy(chasePos);
+        look.set(drive.x + fx * 1.6, 1.0, drive.z + fz * 1.6);
+        camera.lookAt(look);
+      } else if (opts.camera && typeof opts.camera.x === "number") {
+        chaseInit = false;
         // FPS pose from mechanics (yaw around Y, pitch around X, YXZ order).
         camera.position.set(opts.camera.x, opts.camera.y, opts.camera.z);
         camera.rotation.order = "YXZ";
         camera.rotation.set(opts.camera.pitch || 0, opts.camera.yaw || 0, 0);
       } else {
+        chaseInit = false;
         const key = mode === "drive" ? (opts.driveDir < 0 ? "driveDown" : "driveUp") : mode;
         const cam = cams[key] || cams.counter;
         camera.position.set(cam.p[0], cam.p[1], cam.p[2]);
@@ -304,7 +350,22 @@
         camera.lookAt(look);
       }
       applyDay(opts);
+      // Склон серый, пока прокат не открыт; плавно белеет к фазе open.
+      slopeMat.color.lerp(opts.phase === "open" ? slopeWhite : slopeGrey, 0.05);
+      // Шкала подготовки склона: значение из opts.groomPct (0..100).
+      if (gmEl) {
+        if (typeof opts.groomPct === "number") {
+          const p = Math.max(0, Math.min(100, opts.groomPct));
+          gmEl.hidden = false;
+          if (gmFill) gmFill.style.width = p.toFixed(1) + "%";
+          if (gmPct) gmPct.textContent = Math.round(p) + "%";
+          gmEl.classList.toggle("done", p >= 99);
+        } else {
+          gmEl.hidden = true;
+        }
+      }
       syncRiders(opts.rentals || []);
+      syncStrips(Array.isArray(opts.strips) ? opts.strips : []);
       guest.visible = opts.phase === "open" && opts.queue > 0;
       const label = (opts.name || "Прокат").trim() || "Прокат";
       if (label !== clock.name) {
@@ -329,14 +390,35 @@
         const mm = machineModels[mi];
         if (mm) mm.visible = hasLevel && mi === machineActiveLevel;
       }
+      // Поза машины: в режиме поездки — на склоне по drive, иначе — у магазина.
+      if (drive) {
+        const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
+        machineAnchor.position.set(drive.x, 0, drive.z);
+        machineAnchor.rotation.y = yaw - Math.PI / 2; // нос на (-sin yaw, 0, -cos yaw)
+      } else {
+        machineAnchor.position.set(-5.4, 0, -1.1);
+        machineAnchor.rotation.y = 0.5;
+      }
+      // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
+      const bladeTarget = drive && drive.bladeDown ? 1 : 0;
+      bladeT += (bladeTarget - bladeT) * 0.1;
+      for (let bi = 0; bi < 5; bi++) {
+        const pv = machineBlades[bi];
+        if (pv) pv.rotation.x = (bi === 1 ? 0.34 : -0.4) * bladeT;
+      }
+      if (fbBlade) {
+        fbBlade.rotation.z = -0.35 - 0.2 * bladeT;
+        fbBlade.position.y = 0.4 - 0.1 * bladeT;
+      }
       // Полоса раскатки: ширина groomWidth в метрах, иначе по уровню машины.
+      // В режиме поездки её заменяют полосы opts.strips.
       let groomW = 0;
       if (typeof opts.groomWidth === "number" && opts.groomWidth > 0) {
         groomW = opts.groomWidth;
       } else if (hasLevel) {
         groomW = GROOM_WIDTH_BY_LEVEL[machineActiveLevel];
       }
-      if (groomW > 0) {
+      if (groomW > 0 && !drive) {
         corduroy.visible = true;
         corduroy.scale.x = groomW;
         corduroy.material.map.repeat.x = Math.max(1, Math.round(groomW / 0.25));
@@ -700,11 +782,60 @@
       blade.position.set(-1.45, 0.4, 0);
       blade.rotation.z = -0.35;
       blade.castShadow = true;
+      g.userData.blade = blade;
       g.add(base, cab, winF, winS, winS2, beacon, blade);
       g.traverse(function (o) {
         if (o.isMesh) o.userData.kind = "machine";
       });
       return g;
+    }
+
+    // Рабочий орган машины (ковш ратраков 2–4 / волокуша снегохода 1):
+    // все части, чьи имена начинаются с префикса, собираются в pivot-группу,
+    // чтобы опускать/поднимать орган целиком через drive.bladeDown.
+    function makeWorkPivot(model, prefix) {
+      const base = prefix === "drag" ? "drag" : "blade";
+      const parts = [];
+      model.traverse(function (o) {
+        if (!o.name) return;
+        const clean = o.name.replace(/\.\d+$/, "");
+        if (clean === base || clean.indexOf(base + "_") === 0) parts.push(o);
+      });
+      if (!parts.length) return null;
+      model.updateMatrixWorld(true);
+      const bb = new THREE.Box3();
+      parts.forEach(function (p) { bb.expandByObject(p); });
+      const c = bb.getCenter(new THREE.Vector3());
+      const pivot = new THREE.Group();
+      model.add(pivot);
+      pivot.position.copy(model.worldToLocal(c.clone()));
+      parts.forEach(function (p) { pivot.attach(p); });
+      return pivot;
+    }
+
+    function syncStrips(list) {
+      const n = Math.min(list.length, 160);
+      while (stripPool.length < n) {
+        const m = new THREE.Mesh(stripGeo, stripMat);
+        m.renderOrder = 2;
+        stripsRoot.add(m);
+        stripPool.push(m);
+      }
+      for (let i = 0; i < stripPool.length; i++) {
+        const m = stripPool[i];
+        if (i < n) {
+          const s = list[i] || {};
+          m.visible = true;
+          m.position.set(
+            typeof s.x === "number" ? s.x : 0,
+            0.03 + (i % 16) * 0.0005,
+            typeof s.z === "number" ? s.z : 0
+          );
+          m.scale.set(Math.max(0.05, s.w || 1), 1, Math.max(0.05, s.l || 1));
+        } else {
+          m.visible = false;
+        }
+      }
     }
 
     // Свежая раскатанная полоса (кордуруй) на склоне: плоскость 1×27 м,
