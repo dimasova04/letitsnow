@@ -150,6 +150,16 @@
     benchPerson(-2.15, 2.55);
     rackPerson(-2.55, 1.55);
 
+    // Табло стоек: реальные числа присылает механика (SYNC.md:
+    // «Уточнение стойки лыж» — opts.rackStock, «Сноуборды» — opts.boardRackStock).
+    const rackPanel = makeStockPanel("В НАЛИЧИИ: 6 ПАР");
+    rackPanel.position.set(-3.15, 2.25, 2.4);
+    rackPanel.rotation.y = Math.PI / 2; // текстом в зал (+x)
+    scene.add(rackPanel);
+    const boardPanel = makeStockPanel("СНОУБОРДОВ: 3");
+    boardPanel.position.set(3.15, 1.8, 4.55);
+    scene.add(boardPanel);
+
     const guest = makePerson(0xc4473a, false);
     guest.position.set(0.35, 0, 3.15);
     guest.rotation.y = Math.PI;
@@ -206,6 +216,110 @@
     const machineBlades = [null, null, null, null, null];
     let machineActiveLevel = -2; // -2: старый режим (поле machine), иначе 0..4
 
+    // Гараж на 5 мест у подножия слева (SYNC.md, «Гараж и покупка техники»):
+    // показывает технику игрока по opts.garageBays. Активная машина
+    // (machineLevel) вне поездки паркуется на своём месте и клоном не дублируется.
+    const GARAGE_X = -12.2, GARAGE_Z = -3.0, BAY_STEP = 3.0;
+    const garageRoot = new THREE.Group();
+    scene.add(garageRoot);
+    const baySlots = [];
+    const bayModels = [];
+    const bayLevels = [-1, -1, -1, -1, -1];
+    for (let gi = 0; gi < 5; gi++) {
+      const slot = new THREE.Group();
+      slot.position.set(GARAGE_X, 0, GARAGE_Z + (gi - 2) * BAY_STEP);
+      slot.rotation.y = Math.PI; // носом к фасаду гаража (+x)
+      garageRoot.add(slot);
+      baySlots.push(slot);
+      bayModels.push(null);
+    }
+    buildGarageShell();
+
+    // "machine0".."machine4" → 0..4; неразборчивое значение — свободное место.
+    function parseMachineLevel(id) {
+      const m = /(\d+)\s*$/.exec(String(id));
+      if (!m) return -1;
+      const lv = parseInt(m[1], 10);
+      return lv >= 0 && lv <= 4 ? lv : -1;
+    }
+
+    // Машина-экземпляр на месте гаража: GLB-клон того же уровня, пока GLB
+    // не приехал — процедурный фолбэк. Клики: kind "garageMachine" (посадка
+    // пока не вешается — взаимодействие с гаражом ждёт поля от механики).
+    function showBayMachine(i, level) {
+      if (bayModels[i]) { baySlots[i].remove(bayModels[i]); bayModels[i] = null; }
+      if (level < 0) return;
+      let m;
+      const glb = machineModels[level];
+      if (glb) {
+        m = glb.clone(true);
+        m.visible = true;
+      } else {
+        m = level === 0 ? snowmobile() : groomerMachine();
+      }
+      m.traverse(function (o) {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.userData.kind = "garageMachine";
+          o.userData.id = "machine" + level;
+        }
+      });
+      baySlots[i].add(m);
+      bayModels[i] = m;
+    }
+
+    // Корпус гаража: пол, задняя и боковые стенки, крыша со снегом, открытый
+    // фасад с вывеской «ГАРАЖ» и терминалом покупки техники.
+    function buildGarageShell() {
+      const concrete = mat(0x9aa4ad, { roughness: 0.92 });
+      const metal = mat(0x59636e, { roughness: 0.55, metalness: 0.3 });
+      const roofMat = mat(0x39434d, { roughness: 0.65 });
+      const x0 = GARAGE_X, z0 = GARAGE_Z;
+      const W = 15.6; // вдоль z: 5 мест × 3 м
+      const D = 4.6;  // глубина в x
+      const H = 3.6;
+      function part(geo, material, px, py, pz) {
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.position.set(px, py, pz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        garageRoot.add(mesh);
+        return mesh;
+      }
+      part(new THREE.BoxGeometry(D + 1.4, 0.16, W + 1.6), concrete, x0, 0.08, z0);
+      part(new THREE.BoxGeometry(0.25, H, W), metal, x0 - D / 2, H / 2, z0);
+      part(new THREE.BoxGeometry(D, H, 0.25), metal, x0, H / 2, z0 - W / 2);
+      part(new THREE.BoxGeometry(D, H, 0.25), metal, x0, H / 2, z0 + W / 2);
+      part(new THREE.BoxGeometry(D + 0.9, 0.25, W + 0.9), roofMat, x0, H + 0.12, z0);
+      part(new THREE.BoxGeometry(D + 1.0, 0.14, W + 1.0), snowMat, x0, H + 0.3, z0);
+      // Фасад (+x): колонны по краям проёма и header.
+      part(new THREE.BoxGeometry(0.3, H, 0.45), metal, x0 + D / 2, H / 2, z0 - W / 2);
+      part(new THREE.BoxGeometry(0.3, H, 0.45), metal, x0 + D / 2, H / 2, z0 + W / 2);
+      part(new THREE.BoxGeometry(0.35, 0.7, W), metal, x0 + D / 2, H - 0.35, z0);
+      // Вывеска «ГАРАЖ» над проёмом.
+      const signG = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.85, 3.4),
+        new THREE.MeshStandardMaterial({ map: textTex("ГАРАЖ"), roughness: 0.6 })
+      );
+      signG.material.map.colorSpace = THREE.SRGBColorSpace;
+      signG.position.set(x0 + D / 2 + 0.28, H - 0.32, z0);
+      signG.rotation.y = Math.PI / 2; // широкая сторона вдоль z, текст наружу (+x)
+      garageRoot.add(signG);
+      // Терминал покупки техники у фасада.
+      part(new THREE.BoxGeometry(0.5, 1.5, 0.6), mat(0x2f3a44, { roughness: 0.4, metalness: 0.4 }),
+        x0 + D / 2 + 0.7, 0.75, z0 + W / 2 + 0.9);
+      const termScreen = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.5, 0.42),
+        new THREE.MeshStandardMaterial({ color: 0x9fd4ee, emissive: 0x3d8b5f, emissiveIntensity: 0.8, roughness: 0.3 })
+      );
+      termScreen.position.set(x0 + D / 2 + 0.98, 1.05, z0 + W / 2 + 0.9);
+      termScreen.userData.kind = "garageTerminal";
+      garageRoot.add(termScreen);
+      const gl = new THREE.PointLight(0xffc98a, 12, 7, 2);
+      gl.position.set(x0 + D / 2 + 0.6, 2.6, z0);
+      garageRoot.add(gl);
+    }
+
     // Выровненные полосы за ратраком (opts.strips, SYNC.md): полный снимок
     // каждый кадр, пул белых плоскостей поверх серого склона.
     const stripsRoot = new THREE.Group();
@@ -236,6 +350,10 @@
             machineModels[level] = m;
             machineBlades[level] = makeWorkPivot(m, level === 1 ? "drag" : "blade");
             machineAnchor.add(m);
+            // Машина уже стоит на месте гаража процедурным фолбэком — собрать заново с GLB.
+            for (let bi = 0; bi < 5; bi++) {
+              if (bayLevels[bi] === level && bayModels[bi]) showBayMachine(bi, level);
+            }
           },
           undefined,
           function () { machineModels[level] = null; }
@@ -401,11 +519,33 @@
         const mm = machineModels[mi];
         if (mm) mm.visible = hasLevel && mi === machineActiveLevel;
       }
-      // Поза машины: в режиме поездки — на склоне по drive, иначе — у магазина.
+      // Гараж: opts.garageBays — полный снимок 5 мест (null — свободно,
+      // "machine0".."machine4" — техника игрока). Активная машина вне поездки
+      // паркуется на своём месте, клоном не дублируется (SYNC.md, «Гараж»).
+      let activeBay = -1;
+      if (Array.isArray(opts.garageBays) && hasLevel && !drive) {
+        for (let gi = 0; gi < Math.min(5, opts.garageBays.length); gi++) {
+          if (parseMachineLevel(opts.garageBays[gi]) === machineActiveLevel) { activeBay = gi; break; }
+        }
+      }
+      if (Array.isArray(opts.garageBays)) {
+        for (let gi = 0; gi < 5; gi++) {
+          const lv = gi < opts.garageBays.length ? parseMachineLevel(opts.garageBays[gi]) : -1;
+          const showLv = gi === activeBay ? -1 : lv;
+          if (bayLevels[gi] !== showLv) { bayLevels[gi] = showLv; showBayMachine(gi, showLv); }
+        }
+      } else if (bayLevels.some(function (v) { return v !== -1; })) {
+        for (let gi = 0; gi < 5; gi++) { bayLevels[gi] = -1; showBayMachine(gi, -1); }
+      }
+      // Поза машины: в режиме поездки — на склоне по drive; иначе активная —
+      // на своём месте в гараже (пока механика не шлёт garageBays — у магазина).
       if (drive) {
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
         machineAnchor.position.set(drive.x, 0, drive.z);
         machineAnchor.rotation.y = yaw - Math.PI / 2; // нос на (-sin yaw, 0, -cos yaw)
+      } else if (activeBay >= 0) {
+        machineAnchor.position.set(GARAGE_X, 0, baySlots[activeBay].position.z);
+        machineAnchor.rotation.y = Math.PI; // носом к фасаду гаража
       } else {
         machineAnchor.position.set(-5.4, 0, -1.1);
         machineAnchor.rotation.y = 0.5;
@@ -435,6 +575,22 @@
         corduroy.material.map.repeat.x = Math.max(1, Math.round(groomW / 0.25));
       } else {
         corduroy.visible = false;
+      }
+      // Табло стоек: числа из opts.rackStock / opts.boardRackStock (SYNC.md).
+      if (typeof opts.rackStock === "number") {
+        rackPanel.visible = true;
+        const n = Math.max(0, Math.round(opts.rackStock));
+        const t = "В НАЛИЧИИ: " + n + " " + pairsWord(n);
+        if (rackPanel.userData.text !== t) { rackPanel.userData.text = t; rackPanel.userData.setText(t); }
+      } else {
+        rackPanel.visible = false;
+      }
+      if (typeof opts.boardRackStock === "number") {
+        boardPanel.visible = true;
+        const t = "СНОУБОРДОВ: " + Math.max(0, Math.round(opts.boardRackStock));
+        if (boardPanel.userData.text !== t) { boardPanel.userData.text = t; boardPanel.userData.setText(t); }
+      } else {
+        boardPanel.visible = false;
       }
       syncInjured(opts.injuries || []);
       const pos = flakes.geometry.attributes.position;
@@ -1015,6 +1171,48 @@
       const t = new THREE.CanvasTexture(c);
       t.anisotropy = 4;
       return t;
+    }
+
+    // Табло стойки: тёмная панель с тёплой надписью; setText перерисовывает
+    // текстуру только при смене строки (числа шлёт механика, см. SYNC.md).
+    function makeStockPanel(text) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 128;
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = 4;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1.7, 0.32, 0.06),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 })
+      );
+      mesh.castShadow = true;
+      mesh.userData.text = null;
+      mesh.userData.setText = function (t) {
+        const g = c.getContext("2d");
+        g.fillStyle = "#332014";
+        g.fillRect(0, 0, 512, 128);
+        g.strokeStyle = "#c49a6c";
+        g.lineWidth = 6;
+        g.strokeRect(7, 7, 498, 114);
+        g.fillStyle = "#ffd98a";
+        g.font = "700 52px Georgia, 'Times New Roman', serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(String(t).slice(0, 20), 256, 68);
+        tex.needsUpdate = true;
+      };
+      mesh.userData.setText(text);
+      mesh.userData.text = text;
+      return mesh;
+    }
+
+    // Склонение слова «пара» для табло: 1 ПАРА, 2–4 ПАРЫ, иначе ПАР.
+    function pairsWord(n) {
+      const m10 = n % 10, m100 = n % 100;
+      if (m10 === 1 && m100 !== 11) return "ПАРА";
+      if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "ПАРЫ";
+      return "ПАР";
     }
 
     function woodTexture(base, grain, light) {
