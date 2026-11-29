@@ -200,7 +200,7 @@
   function atLift() { return nearPoint(LIFT_POS, 5); }
   function walkable(x, z) {
     // Order table footprint, including a body radius so the hall table is solid.
-    if (Math.abs(x - TABLE.x) < 0.9 && Math.abs(z - TABLE.z) < 0.68) return false;
+    if (Math.abs(x - TABLE.x) < 1.05 && Math.abs(z - TABLE.z) < 0.85) return false;
     // Shop floor, behind the slope-facing wall.
     if (z >= 0.4 && z <= 5.85 && Math.abs(x) <= 3.35) {
       const counter = z > 3.95 && z < 4.85 && Math.abs(x) < 2.25;

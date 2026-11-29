@@ -1483,8 +1483,8 @@
       swingHallDoors(!!opts.doorsOpen);
       showRackGear(skiRackModel, opts.rackStock);
       showRackGear(boardRackModel, opts.boardRackStock);
-      const rackCounts = updateRackStock(skiRackModel, opts.rackStockByType);
-      const boardCounts = updateRackStock(boardRackModel, opts.boardRackStockByType);
+      updateRackStock(skiRackModel, opts.rackStockByType);
+      updateRackStock(boardRackModel, opts.boardRackStockByType);
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
       const bladeTarget = drive && drive.bladeDown ? 1 : 0;
       bladeT += (bladeTarget - bladeT) * 0.1;
