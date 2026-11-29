@@ -20,6 +20,11 @@
   function riderBodyYaw(id) {
     return /^board/.test(id || "") ? Math.PI / 2 : 0;
   }
+  function shaibaCarrierZ(z, liftRunning, liftLevel) {
+    if (liftRunning !== true || liftLevel !== 0) return z;
+    const next = z - 1.1 * 0.016;
+    return next < -70 ? -12 : next;
+  }
 
   function create(canvas) {
     const THREE = window.THREE;
@@ -1201,8 +1206,7 @@
       if (liftOn && liftLevel === 0) {
         for (let di = 0; di < shaibaDisks.length; di++) {
           const disk = shaibaDisks[di];
-          disk.position.z -= 1.1 * 0.016;
-          if (disk.position.z < -70) disk.position.z = -12;
+          disk.position.z = shaibaCarrierZ(disk.position.z, liftOn, liftLevel);
           disk.position.y = snowY(disk.position.x, disk.position.z + hillShift.z) - hillShift.y;
         }
         for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
@@ -2042,7 +2046,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { sleepNight: sleepNight, snowfallIntensity: snowfallIntensity, riderBodyYaw: riderBodyYaw };
+    module.exports = { sleepNight: sleepNight, snowfallIntensity: snowfallIntensity, riderBodyYaw: riderBodyYaw, shaibaCarrierZ: shaibaCarrierZ };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };
 })();

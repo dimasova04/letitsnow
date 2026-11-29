@@ -98,6 +98,7 @@ for coll_name, filename in [
     ("delivery_box", "delivery_box.glb"),
     ("rest_room", "rest_room.glb"),
     ("lift_shaiba", "lift_shaiba.glb"),
+    ("lift_shaiba_line", "lift_shaiba_line.glb"),
     ("lift_shvabra", "lift_shvabra.glb"),
     ("lift_chairs", "lift_chairs.glb"),
     ("lift_gondola", "lift_gondola.glb"),

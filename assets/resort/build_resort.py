@@ -786,6 +786,62 @@ def place_chairs_in_scene(liftColl):
         box("chair_seat", (18.8, y, z - 2.0), (1.1, 0.5, 0.08), liftRed, inst_root)
         box("chair_back", (18.8, y + 0.24, z - 1.7), (1.1, 0.08, 0.55), liftRed, inst_root)
 
+def build_shaiba_line():
+    coll, root = new_coll("lift_shaiba_line")
+    before = set(bpy.data.objects)
+    signMat = M("M_LiftSign", (0.10, 0.20, 0.29), 0.55)
+    signText = M("M_LiftSignText", (1.0, 0.82, 0.32), 0.45, emit=0.7)
+    ys = [12, 32, 52, 70]
+    for y in ys:
+        z = slope_z(18, y)
+        cyl("shaiba_tower", (18, y, z + 3.2), 0.16, 6.4, liftSteel, root)
+        box("shaiba_tower_arm", (18, y, z + 6.4), (2.6, 0.18, 0.18), liftSteel, root)
+        for x in (17.4, 18.6):
+            cyl("shaiba_sheave", (x, y, z + 6.3), 0.32, 0.12, liftRed, root,
+                (math.pi / 2, 0, 0), verts=24)
+    for i in range(len(ys) - 1):
+        y0, y1 = ys[i], ys[i + 1]
+        z0, z1 = slope_z(17.4, y0) + 6.3, slope_z(17.4, y1) + 6.3
+        length = math.hypot(y1 - y0, z1 - z0)
+        ang = math.atan2(z1 - z0, y1 - y0)
+        for x in (17.4, 18.6):
+            cyl("shaiba_cable", (x, (y0 + y1) / 2, (z0 + z1) / 2), 0.025,
+                length, cableMat, root, (math.pi / 2 - ang, 0, 0))
+    # Два редких носителя. Пустые группы двигает world3d.js по рельефу.
+    for i, y in enumerate((12, 41)):
+        carrier = bpy.data.objects.new("shaiba_carrier_%d" % i, None)
+        link_scene(carrier)
+        carrier.parent = root
+        carrier.location = (17.4, y, slope_z(17.4, y))
+        cyl("shaiba_disk_stick", (0, 0, 2.85), 0.03, 5.7, liftSteel, carrier)
+        cyl("shaiba_disk", (0, 0, 0.6), 0.34, 0.09, liftRed, carrier, verts=24)
+    try:
+        font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
+    except Exception:
+        font = None
+    def sign(name, text, x, y, width, height, text_size):
+        ground = slope_z(x, y)
+        cyl(name + "_pole", (x, y, ground + 1.1), 0.07, 2.2, liftSteel, root)
+        box(name + "_board", (x, y, ground + 2.25), (width, 0.12, height), signMat, root, 0.05)
+        bpy.ops.object.text_add(location=(x, y - 0.075, ground + 2.25))
+        txt = bpy.context.object
+        txt.name = name + "_text"
+        txt.data.body = text
+        txt.data.size = text_size
+        txt.data.align_x = 'CENTER'
+        txt.data.align_y = 'CENTER'
+        txt.data.extrude = 0.006
+        txt.rotation_euler = (math.pi / 2, 0, 0)
+        txt.data.materials.append(signText)
+        if font:
+            txt.data.font = font
+        txt.parent = root
+    sign("lift_start", "СТАРТ", 18, 10.5, 2.2, 0.72, 0.46)
+    sign("lift_upgrade", "УЛУЧШАЙ ПОДЪЁМНИК\nВ КОМПЬЮТЕРЕ НА БАЗЕ", 13.7, 11.2, 4.8, 1.05, 0.25)
+    for obj in set(bpy.data.objects) - before:
+        move_to(obj, coll)
+    return coll
+
 # ---------- garage: парковка и покупка техники, без машин на локации ----------
 def build_garage():
     coll, root = new_coll("garage")
@@ -1066,12 +1122,13 @@ for assetColl in (bedAssetColl, computerAssetColl, cabinetAssetColl):
 
 liftColls = {k: build_lift(k) for k in ("shaiba", "shvabra", "chairs", "gondola")}
 place_chairs_in_scene(liftColls["chairs"])
-# В стартовой сцене видна только одноместная шайба у подножия.
-# Остальные пролёты и кресельная линия сохранены для будущих улучшений и экспорта.
+# В стартовой сцене видна полная одноместная шайба вдоль рабочего склона.
+# Короткие модульные пролёты и кресельная линия сохранены для улучшений и экспорта.
 liftColls["shaiba"].objects["lift_shaiba_root"].location = (0.6, 0, 0)
-for kind in ("shvabra", "chairs", "gondola"):
+for kind in ("shaiba", "shvabra", "chairs", "gondola"):
     liftColls[kind].hide_viewport = True
     liftColls[kind].hide_render = True
+build_shaiba_line()
 lineRoot = bpy.data.objects["lift_line"]
 lineRoot.hide_viewport = True
 lineRoot.hide_render = True
