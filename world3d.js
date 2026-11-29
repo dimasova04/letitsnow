@@ -20,11 +20,6 @@
   function riderBodyYaw(id) {
     return /^board/.test(id || "") ? Math.PI / 2 : 0;
   }
-  function shaibaCarrierZ(z, liftRunning, liftLevel) {
-    if (liftRunning !== true || liftLevel !== 0) return z;
-    const next = z - 1.1 * 0.016;
-    return next < -70 ? -12 : next;
-  }
   function shaibaLoopPose(distance) {
     const straight = 58;
     const radius = 0.6;
@@ -39,6 +34,7 @@
       return { x: 18 - radius * Math.cos(a), z: -70 - radius * Math.sin(a) };
     }
     d -= arc;
+    if (Math.abs(d - straight) < 1e-9) d = straight;
     if (d < straight) return { x: 18.6, z: -70 + d };
     d -= straight;
     const a = d / radius;
@@ -537,7 +533,7 @@
       color: 0xffffff,
       transparent: true,
       opacity: 1,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
       fog: false,
       side: THREE.DoubleSide,
@@ -981,12 +977,62 @@
       chairLineModel = model;
       scene.add(model);
     });
+    let hallDoors = null;
+    let hallDoorT = 0;
+    function cutDoorGlass(mesh) {
+      const geo = mesh.geometry;
+      const pos = geo && geo.attributes && geo.attributes.position;
+      if (!pos) return;
+      const index = geo.index ? geo.index.array : null;
+      const next = [];
+      function tri(ia, ib, ic) {
+        const mx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+        if (mx > -0.86 && mx < 0.86) return;
+        next.push(ia, ib, ic);
+      }
+      if (index) {
+        for (let i = 0; i < index.length; i += 3) tri(index[i], index[i + 1], index[i + 2]);
+      } else {
+        for (let i = 0; i < pos.count; i += 3) tri(i, i + 1, i + 2);
+      }
+      geo.setIndex(next);
+      geo.computeVertexNormals();
+    }
+    function mountHallDoors(model) {
+      const wood = new THREE.MeshStandardMaterial({ color: 0x6a4226, roughness: 0.72 });
+      function leaf(hingeX, dir) {
+        const g = new THREE.Group();
+        g.position.set(hingeX, 0, -3.1);
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(0.74, 2.05, 0.055), wood);
+        slab.position.set(dir * 0.37, 1.02, 0);
+        slab.castShadow = true;
+        g.add(slab);
+        return g;
+      }
+      const left = leaf(-0.78, 1);
+      const right = leaf(0.78, -1);
+      model.add(left, right);
+      hallDoors = { left: left, right: right };
+    }
+    function swingHallDoors(open) {
+      if (!hallDoors) return;
+      const target = open ? 1 : 0;
+      hallDoorT += (target - hallDoorT) * 0.14;
+      hallDoors.left.rotation.y = hallDoorT * 1.55;
+      hallDoors.right.rotation.y = hallDoorT * -1.55;
+    }
     loadResort("shop.glb", function (model) {
       if (!model) return;
       // Front of her shop is local z ≈ -3. Shift puts that wall on the slope.
       model.position.set(0, 0, 3);
+      model.traverse(function (o) {
+        if (!o.isMesh || !o.name) return;
+        if (o.name === "window" || o.name === "sill") cutDoorGlass(o);
+        if (o.name.indexOf("mullion") === 0 && Math.abs(o.position.x) < 0.4) o.visible = false;
+      });
       scene.add(model);
       fallbackShop.visible = false;
+      mountHallDoors(model);
     });
     loadResort("garage.glb", function (model) {
       if (!model) return;
@@ -1236,6 +1282,7 @@
         machineAnchor.rotation.y = -Math.PI / 2;
       }
       if (!drive) driver.visible = false;
+      swingHallDoors(!!opts.doorsOpen);
       showRackGear(skiRackModel, opts.rackStock);
       showRackGear(boardRackModel, opts.boardRackStock);
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
@@ -1762,7 +1809,7 @@
       const n = Math.min(list.length, 160);
       while (stripPool.length < n) {
         const m = new THREE.Mesh(stripGeo, stripMat);
-        m.renderOrder = 6;
+        m.renderOrder = 3;
         stripsRoot.add(m);
         stripPool.push(m);
       }
@@ -1826,9 +1873,9 @@
         geo.computeVertexNormals();
         guideMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
           color: 0xf2c14e, transparent: true, opacity: 0.82,
-          depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+          depthTest: true, depthWrite: false, side: THREE.DoubleSide,
         }));
-        guideMesh.renderOrder = 4;
+        guideMesh.renderOrder = 2;
         scene.add(guideMesh);
       }
       guideMesh.visible = true;
@@ -1853,7 +1900,7 @@
       geo.computeVertexNormals();
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
         color: 0xaeb9c2, roughness: 1, transparent: true, opacity: 0.94,
-        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+        depthWrite: false, depthTest: true,
       }));
       m.renderOrder = 1;
       m.position.set(cx, 0, cz);
@@ -2182,7 +2229,6 @@
       sleepNight: sleepNight,
       snowfallIntensity: snowfallIntensity,
       riderBodyYaw: riderBodyYaw,
-      shaibaCarrierZ: shaibaCarrierZ,
       shaibaLoopPose: shaibaLoopPose,
       serpentineX: serpentineX,
     };

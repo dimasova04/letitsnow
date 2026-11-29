@@ -59,6 +59,7 @@
         <p id="brief-actions" class="prompt-keys">H — скрыть · Enter — шаг</p>
       </div>
       <p id="computer-prompt" class="prompt-keys" hidden>Нажмите E, чтобы сесть за компьютер. H — скрыть.</p>
+      <p id="door-prompt" class="prompt-keys" hidden>Нажмите E, чтобы открыть двери.</p>
       <p id="lift-prompt" class="prompt-keys" hidden></p>
       <div id="floaters"></div>
       <div id="groom-meter" hidden>
@@ -92,14 +93,17 @@
         <label class="set-row">Чувствительность мыши
           <input id="set-sens" type="range" min="40" max="220" value="100">
         </label>
-        <label class="set-row">Громкость
-          <input id="set-vol" type="range" min="0" max="100" value="60">
+        <label class="set-row">Музыка
+          <input id="set-music" type="range" min="0" max="100" value="60">
+        </label>
+        <label class="set-row">Звуки
+          <input id="set-sfx" type="range" min="0" max="100" value="60">
         </label>
         <ul class="key-list">
           <li>W A S D — ход, на снегоходе газ и поворот</li>
           <li>Мышь — взгляд вокруг игрока и вокруг снегохода</li>
           <li>Стрелки — на снегоходе газ и поворот</li>
-          <li>E — снегоход, компьютер, стол, подъёмник, выдача</li>
+          <li>E — двери, снегоход, компьютер, стол, подъёмник, выдача</li>
           <li>F — ковш</li>
           <li>H — скрыть подсказки</li>
           <li>Enter — шаг обучения</li>

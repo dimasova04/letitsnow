@@ -16,7 +16,8 @@
   let musicGain = null;
   let sfxGain = null;
   let drone = null;
-  let volume = 0.6;
+  let musicVol = 0.6;
+  let sfxVol = 0.6;
   let day = 1;
   let timer = null;
   let step = 0;
@@ -28,7 +29,7 @@
     if (!AC) return null;
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = volume;
+    master.gain.value = 1;
     const bedFilter = ctx.createBiquadFilter();
     bedFilter.type = "lowpass";
     bedFilter.frequency.value = 880;
@@ -40,6 +41,7 @@
     sfxGain.gain.value = 0.4;
     sfxGain.connect(master);
     master.connect(ctx.destination);
+    applyGains();
     return ctx;
   }
 
@@ -88,9 +90,29 @@
     step += 1;
   }
 
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, Number(v) || 0));
+  }
+
+  function applyGains() {
+    if (master) master.gain.value = 1;
+    if (musicGain) musicGain.gain.value = 0.2 * musicVol;
+    if (sfxGain) sfxGain.gain.value = 0.4 * sfxVol;
+  }
+
+  function setMusic(v) {
+    musicVol = clamp01(v);
+    applyGains();
+  }
+
+  function setSfx(v) {
+    sfxVol = clamp01(v);
+    applyGains();
+  }
+
   function setVolume(v) {
-    volume = Math.max(0, Math.min(1, Number(v) || 0));
-    if (master) master.gain.value = volume;
+    setMusic(v);
+    setSfx(v);
   }
 
   function syncDay(n) {
@@ -123,7 +145,7 @@
     engineFilter.frequency.value = 240;
     engineFilter.Q.value = 0.7;
     engineFilter.connect(engineGain);
-    engineGain.connect(master);
+    engineGain.connect(sfxGain);
     const noiseData = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const samples = noiseData.getChannelData(0);
     let n = 0;
@@ -179,7 +201,7 @@
   }
 
   function hum() {
-    if (volume <= 0 || !ensure()) return;
+    if (sfxVol <= 0 || !ensure()) return;
     if (ctx.state === "suspended") ctx.resume();
     const now = ctx.currentTime;
     const f = 118 + Math.random() * 36;
@@ -189,6 +211,8 @@
 
   window.SnowAudio = {
     setVolume: setVolume,
+    setMusic: setMusic,
+    setSfx: setSfx,
     start: start,
     syncDay: syncDay,
     hum: hum,

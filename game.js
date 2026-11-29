@@ -43,6 +43,7 @@
     briefActions: document.getElementById("brief-actions"),
     mark: document.getElementById("intro-mark"),
     computerPrompt: document.getElementById("computer-prompt"),
+    doorPrompt: document.getElementById("door-prompt"),
     liftPrompt: document.getElementById("lift-prompt"),
   };
 
@@ -69,6 +70,7 @@
   let driving = false;
   let bladeDown = false;
   let strips = [];
+  let doorsOpen = false;
   const held = {};
   let briefSig = "";
   let promptsHidden = false;
@@ -179,6 +181,9 @@
     const dz = cam.z - p.z;
     return dx * dx + dz * dz < reach * reach;
   }
+  function atDoor() {
+    return Math.abs(cam.x) < 1.45 && cam.z > -1.7 && cam.z < 0.2;
+  }
   function atTable() { return nearPoint(TABLE, 1.45); }
   function atComputer() { return nearPoint(COMPUTER, 1.35); }
   function atLift() { return nearPoint(LIFT_POS, 5); }
@@ -192,9 +197,8 @@
     }
     // Rest-room opening from the shop: world (4.4, 2.5), about 1.1 m wide.
     if (x >= 3.2 && x <= 4.7 && z >= 1.9 && z <= 3.1) return true;
-    // Front opening between the porch jambs. The low wall stops at |x| 0.78.
-    // There is still no door leaf; the glass covers this slot and is not a wall.
-    if (Math.abs(x) <= 0.72 && z >= -0.35 && z <= 0.55) return true;
+    // Front doorway. Closed leaves block it; open leaves leave this slot.
+    if (doorsOpen && Math.abs(x) <= 0.72 && z >= -0.35 && z <= 0.55) return true;
     // Porch deck, in front of the jambs. The side walls stay closed.
     if (Math.abs(x) <= 1.2 && z >= -1.75 && z <= -0.2) return true;
     if (z > -0.2 && z < 0.4 && Math.abs(x) <= 3.75) return false;
@@ -592,6 +596,9 @@
     }
     if (els.computerPrompt) {
       els.computerPrompt.hidden = promptsHidden || tabletOpen || driving || !atComputer();
+    }
+    if (els.doorPrompt) {
+      els.doorPrompt.hidden = promptsHidden || driving || doorsOpen || !atDoor();
     }
     if (els.liftPrompt) {
       const showLift = !promptsHidden && !driving && atLift() && !state.liftRunning;
@@ -1110,6 +1117,7 @@
       rackStock: R.rackCount(state, "ski"),
       boardRackStock: R.rackCount(state, "board"),
       guide: state.phase === "groom" ? GUIDE : null,
+      doorsOpen: doorsOpen,
     };
     if (state.phase === "groom") opts.groomPct = R.groomPct(state);
     if (driving) {
@@ -1137,30 +1145,45 @@
 
   function loadSettings() {
     let sens = 100;
-    let vol = 60;
+    let music = 60;
+    let sfx = 60;
     try {
       const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
       if (raw && typeof raw.sens === "number") sens = raw.sens;
-      if (raw && typeof raw.vol === "number") vol = raw.vol;
+      if (raw && typeof raw.music === "number") music = raw.music;
+      else if (raw && typeof raw.vol === "number") music = raw.vol;
+      if (raw && typeof raw.sfx === "number") sfx = raw.sfx;
+      else if (raw && typeof raw.vol === "number") sfx = raw.vol;
     } catch (e) { /* defaults */ }
     sens = Math.max(40, Math.min(220, sens));
-    vol = Math.max(0, Math.min(100, vol));
+    music = Math.max(0, Math.min(100, music));
+    sfx = Math.max(0, Math.min(100, sfx));
     lookSens = 0.0022 * (sens / 100);
-    if (window.SnowAudio) window.SnowAudio.setVolume(vol / 100);
+    if (window.SnowAudio) {
+      window.SnowAudio.setMusic(music / 100);
+      window.SnowAudio.setSfx(sfx / 100);
+    }
     const sensEl = document.getElementById("set-sens");
-    const volEl = document.getElementById("set-vol");
+    const musicEl = document.getElementById("set-music");
+    const sfxEl = document.getElementById("set-sfx");
     if (sensEl) sensEl.value = String(sens);
-    if (volEl) volEl.value = String(vol);
+    if (musicEl) musicEl.value = String(music);
+    if (sfxEl) sfxEl.value = String(sfx);
   }
 
   function saveSettings() {
     const sensEl = document.getElementById("set-sens");
-    const volEl = document.getElementById("set-vol");
+    const musicEl = document.getElementById("set-music");
+    const sfxEl = document.getElementById("set-sfx");
     const sens = sensEl ? Number(sensEl.value) : 100;
-    const vol = volEl ? Number(volEl.value) : 60;
+    const music = musicEl ? Number(musicEl.value) : 60;
+    const sfx = sfxEl ? Number(sfxEl.value) : 60;
     lookSens = 0.0022 * (sens / 100);
-    if (window.SnowAudio) window.SnowAudio.setVolume(vol / 100);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sens: sens, vol: vol }));
+    if (window.SnowAudio) {
+      window.SnowAudio.setMusic(music / 100);
+      window.SnowAudio.setSfx(sfx / 100);
+    }
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sens: sens, music: music, sfx: sfx }));
   }
 
   function beginPlay() {
@@ -1408,6 +1431,7 @@
         driving = false;
         bladeDown = false;
         strips = [];
+        doorsOpen = false;
         const born = spawnCam();
         cam.x = born.x;
         cam.z = born.z;
@@ -1484,6 +1508,11 @@
         else openLetter();
         return;
       }
+      if (!driving && atDoor() && !doorsOpen) {
+        doorsOpen = true;
+        say("Двери открыты");
+        return;
+      }
       if (driving || nearMachine()) act("sit");
       else if (atComputer()) {
         const opening = !tabletOpen;
@@ -1516,12 +1545,12 @@
     R.ensureModel(state);
   }
   loadSettings();
-  ["set-sens", "set-vol"].forEach(function (id) {
+  ["set-sens", "set-music", "set-sfx"].forEach(function (id) {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener("input", function () {
       saveSettings();
-      if (id === "set-vol" && window.SnowAudio) window.SnowAudio.start();
+      if ((id === "set-music" || id === "set-sfx") && window.SnowAudio) window.SnowAudio.start();
     });
   });
   if (auto) {
