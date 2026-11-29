@@ -25,7 +25,8 @@
     cash: document.getElementById("cash"),
     rate: document.getElementById("rate"),
     mult: document.getElementById("mult"),
-    banner: document.getElementById("banner"),
+    banner: document.getElementById("banner-text"),
+    bannerBox: document.getElementById("banner"),
     bubble: document.getElementById("bubble"),
     floaters: document.getElementById("floaters"),
     spot: document.getElementById("spot"),
@@ -64,6 +65,7 @@
   let strips = [];
   const held = {};
   let briefSig = "";
+  let promptsHidden = false;
   if (state.intro && state.intro.seated && !state.intro.done) {
     driving = true;
     drivePose.x = -5;
@@ -377,7 +379,9 @@
 
   function paintBrief() {
     if (!els.brief) return;
-    if (!introOn()) {
+    const showBtn = document.getElementById("prompt-show");
+    if (showBtn) showBtn.hidden = !promptsHidden;
+    if (promptsHidden || !introOn()) {
       els.brief.hidden = true;
       if (els.mark) els.mark.hidden = true;
       return;
@@ -444,15 +448,16 @@
       els.hint.dataset.set = "1";
       els.hint.textContent = "Старт у снегохода. WASD и мышь — шаг и взгляд. E — сесть, компьютер, стол или подъёмник. F — ковш. Заказы и найм — на компьютере в комнате отдыха.";
     }
-    if (state.phase === "groom" && !introOn()) {
-      els.banner.hidden = false;
+    if (els.bannerBox) els.bannerBox.hidden = true;
+    if (!promptsHidden && state.phase === "groom" && !introOn()) {
+      els.bannerBox.hidden = false;
       const pct = Math.round(R.groomPct(state));
       const how = driving
         ? (bladeDown ? "Ковш опущен — ведите по склону." : "Опустите ковш (F), без него полоса не остаётся.")
         : (state.groomersWorking ? "Ратракчики уже едут. Можно сесть самому (E)." : "Подойдите к машине и сядьте (E).");
       els.banner.textContent = "Магазин закрыт. Склон " + pct + "%. " + how;
-    } else if (introOn()) {
-      els.banner.hidden = true;
+    } else if (els.banner) {
+      els.banner.textContent = "";
     }
     paintBrief();
     if (sig === hudSig) return;
@@ -473,13 +478,9 @@
           ? "Можно переезжать в «" + next.name + "». Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + "."
           : "До «" + next.name + "»: ещё " + daysLabel(daysLeft) + ". Сейчас день " + state.day + " из " + v.goal + ". Бонус ×" + v.mult.toFixed(2) + ".")
         : "Это последняя точка сети. Бонус ×" + v.mult.toFixed(2) + ".");
-    if (state.phase !== "groom") {
-      els.banner.hidden = true;
-      els.banner.textContent = "";
-    }
-    if (guest) {
+    if (guest && !promptsHidden) {
       els.bubble.hidden = false;
-      els.bubble.innerHTML = "<strong>" + esc(guest.name) + ", пожалуйста</strong><button type=\"button\" id=\"serve-btn\">" + (guest.analog ? "Предложить другой цвет" : "Ответить") + "</button>";
+      els.bubble.innerHTML = "<button type=\"button\" id=\"bubble-hide\" class=\"prompt-x\">Скрыть</button><strong>" + esc(guest.name) + "</strong><button type=\"button\" id=\"serve-btn\">" + (guest.analog ? "Другой цвет" : "Ответить") + "</button>";
     } else {
       els.bubble.hidden = true;
       els.bubble.innerHTML = "";
@@ -1049,12 +1050,8 @@
   }
 
   function fit() {
-    const stage = document.getElementById("stage");
-    const maxW = stage.clientWidth - 24;
-    const maxH = Math.max(200, window.innerHeight * 0.58);
-    const s = Math.min(maxW / W, maxH / H);
-    const cssW = Math.max(480, Math.floor(W * s));
-    const cssH = Math.max(270, Math.floor(H * s));
+    const cssW = window.innerWidth;
+    const cssH = window.innerHeight;
     canvas.style.width = cssW + "px";
     canvas.style.height = cssH + "px";
     if (world) world.resize(cssW, cssH);
@@ -1104,6 +1101,22 @@
   document.body.addEventListener("click", function (e) {
     const t = e.target;
     if (t.id === "intro-go") { startBrief(); return; }
+    if (t.id === "prompt-hide" || t.id === "brief-hide" || t.id === "banner-hide" || t.id === "bubble-hide") {
+      promptsHidden = true;
+      briefSig = "";
+      hudSig = "";
+      paintBrief();
+      paintHud();
+      return;
+    }
+    if (t.id === "prompt-show") {
+      promptsHidden = false;
+      briefSig = "";
+      hudSig = "";
+      paintBrief();
+      paintHud();
+      return;
+    }
     if (t.id === "serve-btn") { take(R.serve(state)); persist(); return; }
     if (t.id === "tab-btn") {
       if (!atComputer()) { say("Компьютер в комнате отдыха"); return; }

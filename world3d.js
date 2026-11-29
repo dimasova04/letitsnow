@@ -100,7 +100,16 @@
       scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up));
     }
 
-    addBox(0, -0.05, -18, 80, 0.1, 70, slopeMat, false);
+    const fallbackGround = new THREE.Group();
+    const fallbackShop = new THREE.Group();
+    const fallbackPeaks = new THREE.Group();
+    const fallbackPines = new THREE.Group();
+    const fallbackRacks = new THREE.Group();
+    scene.add(fallbackGround, fallbackShop, fallbackPeaks, fallbackPines, fallbackRacks);
+    let meshParent = fallbackGround;
+
+    const slopePad = addBox(0, -0.05, -18, 80, 0.1, 70, slopeMat, false);
+    meshParent = fallbackShop;
     addBox(0, 0.02, 3.1, 7.2, 0.06, 6.2, floorMat, true);
 
     // Walls with a big front window facing the slope.
@@ -119,27 +128,30 @@
     mullion(1.1, 1.65, 0.08, 0.05, 1.62, 0.08);
     mullion(-1.49, 1.65, 0.08, 1.42, 0.06, 0.08);
     mullion(1.49, 1.65, 0.08, 1.42, 0.06, 0.08);
+    meshParent = scene;
     // Крыльцо перед этой дверью: настил и коробка проёма, без нового света.
     addBox(0, 0.08, -0.85, 2.5, 0.12, 1.7, counterMat, true);
     addBox(-0.86, 1.15, -0.12, 0.14, 2.3, 0.16, wallMat, true);
     addBox(0.86, 1.15, -0.12, 0.14, 2.3, 0.16, wallMat, true);
     addBox(0, 2.22, -0.12, 1.86, 0.14, 0.16, wallMat, true);
 
+    meshParent = fallbackShop;
     for (let i = -3; i <= 3; i++) {
       addBox(i * 1.05, 2.78, 3.1, 0.12, 0.16, 6.2, mat(0x5c3824), false);
     }
 
-    // Counter, close to the camera.
+    // Counter, close to the camera. Her shop.glb brings its own counter.
     const counter = addBox(0, 0.92, 4.35, 4.6, 0.1, 0.85, counterMat, true);
     addBox(0, 0.48, 4.55, 4.5, 0.8, 0.12, wallMat, true);
     counter.name = "counter";
 
     const sign = signMesh("Прокат");
     sign.position.set(0, 1.12, 3.95);
-    scene.add(sign);
+    fallbackShop.add(sign);
 
     bulb(-1.4, 2.45, 3.2);
     bulb(1.8, 2.4, 2.2);
+    meshParent = scene;
 
     // Declared before skiRack/boardStand. Those run during setup and call
     // makeSki/makeBoard, which are hoisted, but this const is not.
@@ -152,11 +164,13 @@
       board3: { length: 1.12, width: 0.27, stripe: false, edges: true, rough: 0.25, board: true },
     };
 
+    meshParent = fallbackRacks;
     skiRack(-3.15, 1.15, 2.4);
     boardStand(3.15, 4.55);
     helmetShelves(3.2, 2.15);
     benchPerson(-2.15, 2.55);
     rackPerson(-2.55, 1.55);
+    meshParent = scene;
 
     // Стол для коробок с заказами (SYNC.md «Обучение»): у общей лыжной
     // стойки. Координаты — из контракта; механика шлёт те же x/z в opts.boxes.
@@ -239,11 +253,14 @@
     guest.visible = false;
     scene.add(guest);
 
-    // Exterior: mountains, trees, chairlift, shop-facing snow.
+    // Exterior fallback until Kimi's GLBs arrive. Her terrain replaces the cones.
+    meshParent = fallbackPeaks;
     mountain(-10, -42, 16, 9);
     mountain(2, -48, 22, 12);
     mountain(16, -40, 14, 8);
+    meshParent = fallbackPines;
     for (let i = 0; i < 9; i++) pine(-8 + (i % 5) * 3.4, -6 - i * 1.7, 0.7 + (i % 3) * 0.25);
+    meshParent = scene;
 
     const lift = new THREE.Group();
     lift.userData.kind = "lift";
@@ -296,6 +313,8 @@
     // (machineLevel) вне поездки паркуется на своём месте и клоном не дублируется.
     const GARAGE_X = -12.2, GARAGE_Z = -3.0, BAY_STEP = 3.0;
     const garageRoot = new THREE.Group();
+    const garageShell = new THREE.Group();
+    garageRoot.add(garageShell);
     scene.add(garageRoot);
     const baySlots = [];
     const bayModels = [];
@@ -358,7 +377,7 @@
         mesh.position.set(px, py, pz);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        garageRoot.add(mesh);
+        garageShell.add(mesh);
         return mesh;
       }
       part(new THREE.BoxGeometry(D + 1.4, 0.16, W + 1.6), concrete, x0, 0.08, z0);
@@ -379,7 +398,7 @@
       signG.material.map.colorSpace = THREE.SRGBColorSpace;
       signG.position.set(x0 + D / 2 + 0.28, H - 0.32, z0);
       signG.rotation.y = Math.PI / 2; // широкая сторона вдоль z, текст наружу (+x)
-      garageRoot.add(signG);
+      garageShell.add(signG);
       // Терминал покупки техники у фасада.
       part(new THREE.BoxGeometry(0.5, 1.5, 0.6), mat(0x2f3a44, { roughness: 0.4, metalness: 0.4 }),
         x0 + D / 2 + 0.7, 0.75, z0 + W / 2 + 0.9);
@@ -389,10 +408,10 @@
       );
       termScreen.position.set(x0 + D / 2 + 0.98, 1.05, z0 + W / 2 + 0.9);
       termScreen.userData.kind = "garageTerminal";
-      garageRoot.add(termScreen);
+      garageShell.add(termScreen);
       const gl = new THREE.PointLight(0xffc98a, 12, 7, 2);
       gl.position.set(x0 + D / 2 + 0.6, 2.6, z0);
-      garageRoot.add(gl);
+      garageShell.add(gl);
     }
 
     // Выровненные полосы за ратраком (opts.strips, SYNC.md): полный снимок
@@ -450,11 +469,31 @@
     const ridersRoot = new THREE.Group();
     scene.add(ridersRoot);
 
+    let characterTpl = null;
+    let skiTpl = null;
+    let boardTpl = null;
     function makeRider(id, colorHex) {
       const g = new THREE.Group();
-      g.add(makePerson(0x3557a0, false));
+      if (characterTpl) {
+        const person = characterTpl.clone(true);
+        person.scale.setScalar(0.62);
+        g.add(person);
+      } else {
+        g.add(makePerson(0x3557a0, false));
+      }
       const c = colorHex == null ? 0x2f6fad : colorHex;
-      if (/^board/.test(id || "")) {
+      const board = /^board/.test(id || "");
+      if (board && boardTpl) {
+        const b = boardTpl.clone(true);
+        b.position.set(0, 0.04, 0.05);
+        g.add(b);
+      } else if (!board && skiTpl) {
+        for (let s = -1; s <= 1; s += 2) {
+          const ski = skiTpl.clone(true);
+          ski.position.set(s * 0.09, 0.04, 0.05);
+          g.add(ski);
+        }
+      } else if (board) {
         const b = makeSki(id, c);
         b.rotation.x = Math.PI / 2;
         b.position.set(0, 0.045, 0.05);
@@ -598,6 +637,146 @@
         awardBoard[i].visible = i < board;
       }
     }
+
+    // Kimi's exported resort. Placement only: materials and meshes stay hers.
+    // The flat pad remains the play slope. Terrain sits just under it and
+    // rises past the far edge, which is where the mountains become visible.
+    const shaibaDisks = [];
+    let groomFullModel = null;
+    let groomStripModel = null;
+    let glowModel = null;
+    let slopeReady = false;
+    function prepModel(root) {
+      root.traverse(function (o) {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      return root;
+    }
+    function loadResort(file, done) {
+      if (!THREE.GLTFLoader) return;
+      new THREE.GLTFLoader().load(
+        "assets/resort/" + file,
+        function (gltf) { done(prepModel(gltf.scene)); },
+        undefined,
+        function () { done(null); }
+      );
+    }
+    const hillShift = new THREE.Vector3(0, -0.35, -40);
+    loadResort("terrain.glb", function (model) {
+      if (!model) return;
+      model.position.copy(hillShift);
+      scene.add(model);
+      fallbackPeaks.visible = false;
+      camera.far = 360;
+      camera.updateProjectionMatrix();
+      scene.fog.near = 55;
+      scene.fog.far = 240;
+    });
+    loadResort("slope_groomed_full.glb", function (model) {
+      if (!model) return;
+      model.position.copy(hillShift);
+      model.position.y += 0.04;
+      model.visible = false;
+      scene.add(model);
+      groomFullModel = model;
+    });
+    loadResort("groom_strip.glb", function (model) {
+      if (!model) return;
+      model.position.copy(hillShift);
+      model.position.y += 0.06;
+      model.visible = false;
+      scene.add(model);
+      groomStripModel = model;
+    });
+    loadResort("completion_glow.glb", function (model) {
+      if (!model) return;
+      model.position.copy(hillShift);
+      model.visible = false;
+      scene.add(model);
+      glowModel = model;
+    });
+    loadResort("lift_line.glb", function (model) {
+      if (!model) return;
+      model.position.copy(hillShift);
+      scene.add(model);
+    });
+    loadResort("shop.glb", function (model) {
+      if (!model) return;
+      // Front of her shop is local z ≈ -3. Shift puts that wall on the slope.
+      model.position.set(0, 0, 3);
+      scene.add(model);
+      fallbackShop.visible = false;
+    });
+    loadResort("garage.glb", function (model) {
+      if (!model) return;
+      model.position.set(GARAGE_X, 0, GARAGE_Z);
+      model.rotation.y = Math.PI / 2;
+      model.traverse(function (o) {
+        if (o.name && o.name.indexOf("purchase_screen") === 0) o.userData.kind = "garageTerminal";
+      });
+      scene.add(model);
+      garageShell.visible = false;
+    });
+    loadResort("rack_five_colors.glb", function (model) {
+      if (!model) return;
+      model.position.set(-2.55, 0, 2.4);
+      model.rotation.y = Math.PI / 2;
+      scene.add(model);
+      fallbackRacks.visible = false;
+    });
+    loadResort("snowboard_rack.glb", function (model) {
+      if (!model) return;
+      model.position.set(2.55, 0, 4.55);
+      model.rotation.y = -Math.PI / 2;
+      scene.add(model);
+    });
+    loadResort("lift_shaiba.glb", function (model) {
+      if (!model) return;
+      model.position.set(0.6, 0, -7);
+      model.traverse(function (o) {
+        if (o.name && o.name.indexOf("disk") === 0) shaibaDisks.push(o);
+        if (o.isMesh) o.userData.kind = "lift";
+      });
+      scene.add(model);
+      lift.visible = false;
+    });
+    loadResort("character.glb", function (model) {
+      if (!model) return;
+      characterTpl = model;
+      while (guest.children.length) guest.remove(guest.children[0]);
+      const fig = model.clone(true);
+      fig.scale.setScalar(0.62);
+      guest.add(fig);
+      while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
+    });
+    loadResort("ski.glb", function (model) {
+      if (!model) return;
+      skiTpl = model;
+      while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
+    });
+    loadResort("snowboard.glb", function (model) {
+      if (!model) return;
+      boardTpl = model;
+      while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
+    });
+    const pineFiles = ["pine_0.glb", "pine_1.glb", "pine_2.glb"];
+    const pineModels = [null, null, null];
+    pineFiles.forEach(function (file, idx) {
+      loadResort(file, function (model) {
+        if (!model) return;
+        pineModels[idx] = model;
+        if (pineModels.some(function (m) { return !m; })) return;
+        fallbackPines.visible = false;
+        for (let i = 0; i < 9; i++) {
+          const tree = pineModels[i % 3].clone(true);
+          tree.position.set(-8 + (i % 5) * 3.4, 0, -6 - i * 1.7);
+          scene.add(tree);
+        }
+      });
+    });
 
     function frame(opts) {
       clock.t += 0.016;
@@ -783,6 +962,18 @@
           if (pl.position.z < -26.2) pl.position.z = -7.8;
         }
       }
+      if (liftOn) {
+        for (let di = 0; di < shaibaDisks.length; di++) {
+          const disk = shaibaDisks[di];
+          disk.position.z -= 1.1 * 0.016;
+          if (disk.position.z < -24) disk.position.z += 24;
+        }
+      }
+      if (typeof opts.groomPct === "number" && opts.groomPct >= 99) slopeReady = true;
+      const hillWhite = opts.phase === "open" || slopeReady;
+      if (groomFullModel) groomFullModel.visible = hillWhite;
+      if (groomStripModel) groomStripModel.visible = hillWhite;
+      if (glowModel) glowModel.visible = slopeReady;
       renderer.render(scene, camera);
     }
 
@@ -814,7 +1005,7 @@
       mesh.position.set(x, y, z);
       mesh.castShadow = !!shadow;
       mesh.receiveShadow = true;
-      scene.add(mesh);
+      meshParent.add(mesh);
       return mesh;
     }
 
@@ -828,7 +1019,7 @@
         new THREE.MeshStandardMaterial({ color: 0xffe0a8, emissive: 0xffb15a, emissiveIntensity: 2, roughness: 0.4 })
       );
       mesh.position.set(x, y, z);
-      scene.add(mesh);
+      meshParent.add(mesh);
       addBox(x, y + 0.12, z, 0.02, 0.18, 0.02, mat(0x2a211c), false);
     }
 
@@ -896,7 +1087,7 @@
         const ski = makeSki(s.id, s.color);
         ski.position.set(x + 0.12, 1.15, z - 0.55 + i * 0.2);
         ski.rotation.z = -0.08;
-        scene.add(ski);
+        meshParent.add(ski);
       });
     }
 
@@ -912,7 +1103,7 @@
           helm.scale.y = 0.82;
           helm.position.set(x - 0.02, 1.02 + row * 0.48, z - 0.28 + i * 0.5);
           helm.castShadow = true;
-          scene.add(helm);
+          meshParent.add(helm);
         }
       }
     }
@@ -923,21 +1114,21 @@
       addBox(x + 0.42, 0.22, z, 0.08, 0.4, 0.36, mat(0x3a241c), false);
       const person = makePerson(0x2f5f93, true);
       person.position.set(x, 0, z - 0.02);
-      scene.add(person);
+      meshParent.add(person);
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.28), mat(0x2a211c));
       boot.position.set(x + 0.28, 0.08, z + 0.2);
-      scene.add(boot);
+      meshParent.add(boot);
     }
 
     function rackPerson(x, z) {
       const person = makePerson(0x3d6b4f, false);
       person.position.set(x, 0, z);
       person.rotation.y = -0.8;
-      scene.add(person);
+      meshParent.add(person);
       const held = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.2, 0.08), mat(0x2f6fad, { roughness: 0.35 }));
       held.position.set(x + 0.22, 1.15, z + 0.05);
       held.rotation.z = 0.15;
-      scene.add(held);
+      meshParent.add(held);
     }
 
     function makePerson(color, sitting) {
@@ -971,11 +1162,11 @@
       const mesh = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), rockMat);
       mesh.position.set(x, h * 0.35, z);
       mesh.receiveShadow = true;
-      scene.add(mesh);
+      meshParent.add(mesh);
       // Snow cap.
       const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.42, h * 0.42, 7), snowMat);
       cap.position.set(x, h * 0.35 + h * 0.3, z);
-      scene.add(cap);
+      meshParent.add(cap);
     }
 
     function pine(x, z, s) {
@@ -984,7 +1175,7 @@
       const top = new THREE.Mesh(new THREE.ConeGeometry(0.55 * s, 1.6 * s, 7), pineMat);
       top.position.set(x, 1.05 * s, z);
       top.castShadow = true;
-      scene.add(trunk, top);
+      meshParent.add(trunk, top);
     }
 
     function tower(group, x, z) {
@@ -1297,7 +1488,7 @@
         b.position.set(x - 0.18 + i * 0.18, 0.78, z);
         b.rotation.x = -0.12;
         b.rotation.z = 0.06 - i * 0.05;
-        scene.add(b);
+        meshParent.add(b);
       });
     }
 
