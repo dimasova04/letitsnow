@@ -1,7 +1,8 @@
 /* Let it Snow — resort economy.
    Works in the browser (global Resort) and in Node (module.exports).
-   No DOM. Grooming is real seconds: the counter stays shut until the
-   slope is finished. Later resorts have a longer slope. */
+   No DOM. One open day is 10 minutes. Progress to the next resort is
+   counted in days, not in the till. The counter stays shut until the
+   slope is at least 99% groomed. Later resorts have a longer slope. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -9,10 +10,11 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
-  const GOAL0 = 44000;
-  const GOAL_GROW = 3.4;
   const MULT_STEP = 0.85;
-  const DAY_OPEN = 165;
+  const DAY_MINUTES = 10;
+  const DAY_OPEN = DAY_MINUTES * 60;
+  const DAY_GOAL0 = 3;
+  const DAY_GOAL_GROW = 2;
   const PASS_HOLD = 24;
   const LESSON = 20;
   const HELP_WINDOW = 8;
@@ -54,11 +56,22 @@
   ];
   const SHOP_COST = [0, 520, 2400, 9800];
 
+  // Five machines. Speed overlaps the next tier; width never does.
+  // speedMax[i] > speedBase[i + 1], widthMax[i] < widthBase[i + 1].
   const MACHINE = [
-    { name: "Старый снегоход", speed: 4.2 },
-    { name: "Современный ратрак", speed: 11.6 },
+    { id: "machine0", name: "Старый снегоход", speedBase: 4.2, speedMax: 7.5, widthBase: 0.6, widthMax: 1.2 },
+    { id: "machine1", name: "Снегоход с волокушей", speedBase: 6.5, speedMax: 10.5, widthBase: 1.4, widthMax: 1.8 },
+    { id: "machine2", name: "Компактный ратрак", speedBase: 9.0, speedMax: 13.5, widthBase: 1.9, widthMax: 2.3 },
+    { id: "machine3", name: "Современный ратрак", speedBase: 11.5, speedMax: 16.5, widthBase: 2.4, widthMax: 2.9 },
+    { id: "machine4", name: "Профи-ратрак", speedBase: 14.0, speedMax: 20.0, widthBase: 3.0, widthMax: 3.6 },
   ];
-  const MACHINE_COST = 2400;
+  const MACHINE_UPS = 4;
+  const MACHINE_NEXT = [0, 2400, 9000, 32000, 120000];
+  // Resort run is this wide. Morning area is slope length × SLOPE_WIDTH.
+  const SLOPE_WIDTH = 30;
+  // Closed palette from Kimi. New colors only through SYNC.md.
+  const PAIR_COLORS = [0x2f6fad, 0xc4374a, 0xf4f0e6, 0x1f4d6e, 0xe23e57, 0x234e8a, 0xf2b134, 0x3d8b5f];
+  const COLOR_NAMES = ["синий", "красный", "белый", "тёмно-синий", "алый", "васильковый", "жёлтый", "зелёный"];
 
   const STAFF_CAP = { sellers: 3, trainers: 4, rescuers: 3, groomers: 3 };
   const ACHIEVEMENTS = [
@@ -74,7 +87,32 @@
   ];
 
   function goalFor(index) {
-    return Math.round(GOAL0 * Math.pow(GOAL_GROW, index));
+    return Math.round(DAY_GOAL0 * Math.pow(DAY_GOAL_GROW, index));
+  }
+  function colorName(hex) {
+    const i = PAIR_COLORS.indexOf(hex);
+    return i < 0 ? "другой" : COLOR_NAMES[i];
+  }
+  function machineIndex(state) {
+    const i = state.machine | 0;
+    if (i < 0) return 0;
+    if (i >= MACHINE.length) return MACHINE.length - 1;
+    return i;
+  }
+  function machineTune(state) {
+    const t = state.machineUp | 0;
+    if (t < 0) return 0;
+    if (t > MACHINE_UPS) return MACHINE_UPS;
+    return t;
+  }
+  function machineStats(state) {
+    const m = MACHINE[machineIndex(state)];
+    const k = MACHINE_UPS ? machineTune(state) / MACHINE_UPS : 0;
+    return {
+      level: machineIndex(state),
+      speed: m.speedBase + (m.speedMax - m.speedBase) * k,
+      width: m.widthBase + (m.widthMax - m.widthBase) * k,
+    };
   }
   function networkMult(index) {
     return 1 + index * MULT_STEP;
@@ -116,8 +154,13 @@
     return Math.round(LIFTS[state.lift + 1].cost * costScale(state));
   }
   function machineCost(state) {
-    if (state.machine) return 0;
-    return Math.round(MACHINE_COST * costScale(state));
+    const next = machineIndex(state) + 1;
+    if (next >= MACHINE.length) return 0;
+    return Math.round(MACHINE_NEXT[next] * costScale(state));
+  }
+  function tuneCost(state) {
+    if (machineTune(state) >= MACHINE_UPS) return 0;
+    return Math.round(420 * Math.pow(1.55, machineTune(state)) * Math.pow(1.8, machineIndex(state)) * costScale(state));
   }
   function liftCap(state) {
     return LIFTS[state.lift].cap;
@@ -125,18 +168,28 @@
   function slopeMeters(state) {
     return RESORTS[state.resort].slope;
   }
+  function slopeArea(state) {
+    return slopeMeters(state) * SLOPE_WIDTH;
+  }
+  // Cleared square meters per second. Zero when nobody is working the slope.
   function groomSpeed(state, o) {
     o = o || {};
     const g = o.groomers != null ? o.groomers : (state.groomersWorking || 0);
     const drive = !!o.drive;
     if (!drive && g <= 0) return 0;
-    const base = MACHINE[state.machine] ? MACHINE[state.machine].speed : MACHINE[0].speed;
-    return base * (1 + 0.42 * g);
+    const stats = machineStats(state);
+    return stats.speed * stats.width * (1 + 0.42 * g);
   }
   function groomDuration(state, o) {
     const speed = groomSpeed(state, o || { drive: true, groomers: state.staff.groomers || 0 });
     if (speed <= 0) return Infinity;
-    return slopeMeters(state) / speed;
+    return slopeArea(state) / speed;
+  }
+  function groomPct(state) {
+    const slope = slopeMeters(state);
+    if (!(slope > 0)) return 100;
+    const left = Math.max(0, state.metersLeft || 0);
+    return Math.max(0, Math.min(100, (1 - left / slope) * 100));
   }
 
   function weights(resort) {
@@ -193,7 +246,9 @@
       shop: 0,
       lift: 0,
       machine: 0,
+      machineUp: 0,
       pairs: { ski1: 1, ski2: 0, ski3: 0, board1: 0, board2: 0, board3: 0 },
+      rack: [{ id: "ski1", color: 0x2f6fad, out: false }],
       out: { ski1: 0, ski2: 0, ski3: 0, board1: 0, board2: 0, board3: 0 },
       staff: { sellers: 0, trainers: 0, rescuers: 0, groomers: 0 },
       groomersWorking: 0,
@@ -327,9 +382,74 @@
       id: state.nextId++,
       kind: req.kind,
       gear: req.id || null,
+      color: req.color == null ? null : req.color,
       name: requestName(req),
       wait: 24,
     });
+  }
+
+  function syncStock(state) {
+    GEAR_LIST.forEach(function (g) {
+      let own = 0;
+      let out = 0;
+      state.rack.forEach(function (p) {
+        if (p.id !== g.id) return;
+        own += 1;
+        if (p.out) out += 1;
+      });
+      state.pairs[g.id] = own;
+      state.out[g.id] = out;
+    });
+  }
+
+  function ensureModel(state) {
+    if (state.machine == null || state.machine < 0) state.machine = 0;
+    if (state.machine > MACHINE.length - 1) state.machine = MACHINE.length - 1;
+    if (state.machineUp == null) state.machineUp = 0;
+    if (!Array.isArray(state.rack)) {
+      state.rack = [];
+      let c = 0;
+      GEAR_LIST.forEach(function (g) {
+        const n = state.pairs[g.id] || 0;
+        const outN = state.out[g.id] || 0;
+        for (let i = 0; i < n; i++) {
+          state.rack.push({
+            id: g.id,
+            color: PAIR_COLORS[c % PAIR_COLORS.length],
+            out: i < outN,
+          });
+          c += 1;
+        }
+      });
+    }
+    if (!Array.isArray(state.rentals)) state.rentals = [];
+    state.rentals.forEach(function (r, i) {
+      if (r.color == null) r.color = PAIR_COLORS[i % PAIR_COLORS.length];
+    });
+    syncStock(state);
+  }
+
+  function takePair(state, id, color) {
+    for (let i = 0; i < state.rack.length; i++) {
+      const p = state.rack[i];
+      if (p.id === id && !p.out && (color == null || p.color === color)) return p;
+    }
+    return null;
+  }
+
+  function releasePair(state, id, color) {
+    let found = null;
+    for (let i = 0; i < state.rack.length; i++) {
+      const p = state.rack[i];
+      if (p.id === id && p.out && (color == null || p.color === color)) { found = p; break; }
+    }
+    if (!found) {
+      for (let i = 0; i < state.rack.length; i++) {
+        if (state.rack[i].id === id && state.rack[i].out) { found = state.rack[i]; break; }
+      }
+    }
+    if (found) found.out = false;
+    syncStock(state);
   }
 
   function rollRequest(state, rng) {
@@ -342,7 +462,7 @@
         const k = keys[i];
         if (k === "pass") return { kind: "pass" };
         if (k === "trainer") return { kind: "trainer" };
-        return { kind: "gear", id: k };
+        return { kind: "gear", id: k, color: PAIR_COLORS[Math.floor(rng() * PAIR_COLORS.length)] };
       }
     }
     return { kind: "pass" };
@@ -366,8 +486,50 @@
   }
 
   function serveFront(state, events) {
+    ensureModel(state);
     if (!state.queue.length || state.phase !== "open") return false;
     const guest = state.queue[0];
+    if (guest.kind === "gear") {
+      const want = guest.color == null ? null : guest.color;
+      let pair = takePair(state, guest.gear, want);
+      if (!pair && want != null) {
+        const other = takePair(state, guest.gear, null);
+        if (!other) {
+          state.queue.shift();
+          events.push({ type: "refuse", text: refuseReason(state, guest) || "Нет свободной пары", name: guest.name });
+          return false;
+        }
+        if (!guest.analog) {
+          guest.analog = other.color;
+          events.push({
+            type: "analog",
+            text: "Есть эта крутость, цвет " + colorName(other.color) + ". Гость может отказаться.",
+            color: other.color,
+            id: guest.gear,
+          });
+          return false;
+        }
+        if ((guest.id % 5) === 0) {
+          state.queue.shift();
+          events.push({ type: "refuse", text: "Гость не взял другой цвет", name: guest.name });
+          return false;
+        }
+        pair = other;
+      }
+      if (!pair) {
+        state.queue.shift();
+        events.push({ type: "refuse", text: refuseReason(state, guest) || "Нет свободной пары", name: guest.name });
+        return false;
+      }
+      pair.out = true;
+      syncStock(state);
+      state.queue.shift();
+      const g = GEAR[guest.gear];
+      state.rentals.push({ id: guest.gear, cat: g.cat, left: g.hold, color: pair.color });
+      const amount = pay(state, priceOf(state, "gear", guest.gear), events);
+      events.push({ type: "sale", text: guest.name + " +" + amount + " ₽", amount: amount, kind: "gear", color: pair.color });
+      return true;
+    }
     const why = refuseReason(state, guest);
     if (why) {
       state.queue.shift();
@@ -375,14 +537,6 @@
       return false;
     }
     state.queue.shift();
-    if (guest.kind === "gear") {
-      const g = GEAR[guest.gear];
-      state.out[guest.gear] = (state.out[guest.gear] || 0) + 1;
-      state.rentals.push({ id: guest.gear, cat: g.cat, left: g.hold });
-      const amount = pay(state, priceOf(state, "gear", guest.gear), events);
-      events.push({ type: "sale", text: guest.name + " +" + amount + " ₽", amount: amount, kind: "gear" });
-      return true;
-    }
     if (guest.kind === "pass") {
       state.passes.push(PASS_HOLD);
       const amount = pay(state, priceOf(state, "pass"), events);
@@ -438,17 +592,19 @@
     const rng = opts.rng || Math.random;
     const events = [];
     if (!(dt > 0)) return events;
+    ensureModel(state);
     state.time += dt;
 
     for (let i = state.rentals.length - 1; i >= 0; i--) {
       state.rentals[i].left -= dt;
       if (state.rentals[i].left <= 0) {
         const r = state.rentals.splice(i, 1)[0];
-        state.out[r.id] = Math.max(0, (state.out[r.id] || 0) - 1);
+        releasePair(state, r.id, r.color);
         events.push({
           type: "return",
           text: r.cat === "board" ? "Сноуборд вернулся" : "Лыжи вернулись",
           id: r.id,
+          color: r.color,
         });
       }
     }
@@ -462,13 +618,19 @@
     }
 
     if (state.phase === "groom") {
-      const working = !!opts.drive || (state.groomersWorking || 0) > 0;
-      if (working) {
-        state.metersLeft -= groomSpeed(state, {
-          drive: !!opts.drive,
-          groomers: state.groomersWorking || 0,
-        }) * dt;
-        if (state.metersLeft <= 0) openCounter(state, events);
+      const areaRate = groomSpeed(state, {
+        drive: !!opts.drive,
+        groomers: state.groomersWorking || 0,
+      });
+      if (areaRate > 0) state.metersLeft -= (areaRate / SLOPE_WIDTH) * dt;
+      if (typeof opts.covered === "number") {
+        const covered = Math.max(0, Math.min(1, opts.covered));
+        const spatialLeft = slopeMeters(state) * (1 - covered);
+        if (spatialLeft < state.metersLeft) state.metersLeft = spatialLeft;
+      }
+      if (state.metersLeft <= slopeMeters(state) * 0.01) {
+        if (opts.holdClosed) state.metersLeft = 0;
+        else openCounter(state, events);
       }
       return events;
     }
@@ -551,6 +713,7 @@
 
   function buyPair(state, id) {
     const events = [];
+    ensureModel(state);
     const g = GEAR[id];
     if (!g) return events;
     const own = state.pairs[id] || 0;
@@ -564,7 +727,12 @@
       return events;
     }
     state.cash -= cost;
-    state.pairs[id] = own + 1;
+    state.rack.push({
+      id: id,
+      color: PAIR_COLORS[state.rack.length % PAIR_COLORS.length],
+      out: false,
+    });
+    syncStock(state);
     if (g.cat === "ski") state.skisBought += 1;
     checkAchievements(state, events);
     events.push(upgradeEvent(g.name + " · пара на стойке"));
@@ -607,8 +775,9 @@
 
   function buyMachine(state) {
     const events = [];
-    if (state.machine >= 1) {
-      events.push({ type: "nope", text: "Ратрак уже современный" });
+    ensureModel(state);
+    if (machineIndex(state) >= MACHINE.length - 1) {
+      events.push({ type: "nope", text: "Ратрак уже топовый" });
       return events;
     }
     const cost = machineCost(state);
@@ -617,8 +786,31 @@
       return events;
     }
     state.cash -= cost;
-    state.machine = 1;
-    events.push(upgradeEvent("Современный ратрак на ходу"));
+    state.machine = machineIndex(state) + 1;
+    state.machineUp = 0;
+    const bought = MACHINE[state.machine];
+    events.push(upgradeEvent(bought.name + " на ходу"));
+    return events;
+  }
+
+  function buyTune(state) {
+    const events = [];
+    ensureModel(state);
+    const cost = tuneCost(state);
+    if (!cost) {
+      events.push({ type: "nope", text: "Эта машина уже на максимуме" });
+      return events;
+    }
+    if (state.cash < cost) {
+      events.push({ type: "nope", text: "На прокачку не хватает" });
+      return events;
+    }
+    state.cash -= cost;
+    state.machineUp = machineTune(state) + 1;
+    const stats = machineStats(state);
+    events.push(upgradeEvent(
+      "Прокачка · " + stats.speed.toFixed(1) + " м/с · ковш " + stats.width.toFixed(1) + " м"
+    ));
     return events;
   }
 
@@ -665,7 +857,7 @@
   }
 
   function canPrestige(state) {
-    return state.resort < RESORTS.length - 1 && state.earnedHere >= goalFor(state.resort);
+    return state.resort < RESORTS.length - 1 && state.day > goalFor(state.resort);
   }
 
   function prestige(state) {
@@ -715,6 +907,7 @@
     if (action.type === "lift") return buyLift(state);
     if (action.type === "shop") return buyShop(state);
     if (action.type === "machine") return buyMachine(state);
+    if (action.type === "tune") return buyTune(state);
     if (action.type === "hire") return hire(state, action.job);
     if (action.type === "prestige") return prestige(state);
     return [];
@@ -753,16 +946,30 @@
       const extra = next - earnRate(state);
       if (extra > 0.02) consider(cost / extra, { type: "shop" }, cost);
     }
-    if (state.machine < 1) {
+    if (state.machine < MACHINE.length - 1) {
       const g0 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
       const saved = state.machine;
-      state.machine = 1;
+      const savedUp = state.machineUp;
+      state.machine = machineIndex(state) + 1;
+      state.machineUp = 0;
       const g1 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
       state.machine = saved;
+      state.machineUp = savedUp;
       const day = DAY_OPEN + g0;
       const extra = earnRate(state) * Math.max(0, g0 - g1) / day;
       const cost = machineCost(state);
       if (extra > 0.01) consider(cost / extra, { type: "machine" }, cost);
+    }
+    if (tuneCost(state) > 0) {
+      const g0 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
+      const savedUp = state.machineUp || 0;
+      state.machineUp = savedUp + 1;
+      const g1 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
+      state.machineUp = savedUp;
+      const day = DAY_OPEN + g0;
+      const extra = earnRate(state) * Math.max(0, g0 - g1) / day;
+      const cost = tuneCost(state);
+      if (extra > 0.01) consider(cost / extra, { type: "tune" }, cost);
     }
     if ((state.staff.trainers || 0) < STAFF_CAP.trainers) {
       const cost = hireCost(state, "trainers");
@@ -795,7 +1002,7 @@
       const cost = hireCost(state, "sellers");
       if (state.cash >= cost + 200) return { type: "hire", job: "sellers" };
     }
-    if (state.machine < 1 && state.earnedHere > 4200 * costScale(state) && state.cash >= machineCost(state) + 250) {
+    if (state.machine < MACHINE.length - 1 && state.earnedHere > 4200 * costScale(state) * (state.machine + 1) && state.cash >= machineCost(state) + 250) {
       return { type: "machine" };
     }
     if ((state.staff.groomers || 0) < 1 && state.earnedHere > 6500 && state.cash >= dailyWage(state) * 4) {
@@ -838,11 +1045,13 @@
         }
       }
     }
-    return { state: state, t: t, buys: buys, done: canPrestige(state) || state.earnedHere >= goalFor(state.resort) };
+    return { state: state, t: t, buys: buys, done: canPrestige(state) };
   }
 
   function view(state) {
+    ensureModel(state);
     const goal = goalFor(state.resort);
+    const stats = machineStats(state);
     const nextIndex = Math.min(RESORTS.length - 1, state.resort + 1);
     const dur = groomDuration(state, {
       drive: true,
@@ -875,16 +1084,22 @@
       liftLevel: state.lift,
       liftCost: nextLiftCost(state),
       nextLift: state.lift < LIFTS.length - 1 ? LIFTS[state.lift + 1] : null,
-      machine: MACHINE[state.machine],
-      machineLevel: state.machine,
+      machine: MACHINE[stats.level],
+      machineLevel: stats.level,
+      machineUp: machineTune(state),
+      machineUps: MACHINE_UPS,
       machineCost: machineCost(state),
+      tuneCost: tuneCost(state),
+      width: stats.width,
+      dayMinutes: DAY_MINUTES,
+      groomPct: groomPct(state),
       wage: dailyWage(state),
       gear: gear,
       passPrice: priceOf(state, "pass"),
       trainerPrice: priceOf(state, "trainer"),
       slope: slopeMeters(state),
       groomSeconds: dur,
-      speed: groomSpeed(state, { drive: true, groomers: state.staff.groomers || 0 }),
+      speed: stats.speed,
       rate: earnRate(state),
       staffCost: {
         sellers: hireCost(state, "sellers"),
@@ -929,8 +1144,48 @@
     forceCustomer(open, { kind: "gear", id: "ski1" });
     const busy = serve(open);
     assert(busy.some(function (e) { return e.type === "refuse"; }), "refuse when all out");
+    assert(open.rentals[0] && PAIR_COLORS.indexOf(open.rentals[0].color) >= 0, "issued pair carries a palette color");
     tick(open, 31, { serve: false, rng: makeRng(3) });
     assert(open.out.ski1 === 0, "return frees the pair");
+
+    const analog = freshState();
+    analog.phase = "open";
+    analog.dayLeft = 80;
+    forceCustomer(analog, { kind: "gear", id: "ski1", color: PAIR_COLORS[1] });
+    const offered = serve(analog);
+    assert(offered.some(function (e) { return e.type === "analog"; }), "different color offers an analog");
+    assert(analog.queue.length === 1 && analog.cash === 0, "analog waits and pays nothing");
+    analog.queue[0].id = 5;
+    const declined = serve(analog);
+    assert(declined.some(function (e) { return e.type === "refuse"; }), "guest may refuse the analog");
+    assert(analog.out.ski1 === 0 && analog.cash === 0, "refused analog stays on the rack");
+    const accepted = freshState();
+    accepted.phase = "open";
+    accepted.dayLeft = 80;
+    forceCustomer(accepted, { kind: "gear", id: "ski1", color: PAIR_COLORS[3] });
+    serve(accepted);
+    const took = serve(accepted);
+    assert(took.some(function (e) { return e.type === "sale"; }), "guest can take the other color");
+    assert(accepted.rentals[0].color === PAIR_COLORS[0], "slope shows the pair that was actually issued");
+
+    assert(DAY_OPEN === 600, "a game day is 10 minutes");
+    assert(MACHINE.length === 5, "five machines");
+    for (let mi = 0; mi < MACHINE.length - 1; mi++) {
+      assert(MACHINE[mi].speedMax > MACHINE[mi + 1].speedBase, "speed overlaps the next machine");
+      assert(MACHINE[mi].widthMax < MACHINE[mi + 1].widthBase, "width does not overlap");
+    }
+    const tuned = freshState();
+    tuned.machineUp = MACHINE_UPS;
+    const tunedStats = machineStats(tuned);
+    const nextStats = machineStats({ machine: 1, machineUp: 0 });
+    assert(Math.abs(tunedStats.speed - 7.5) < 1e-6 && Math.abs(tunedStats.width - 1.2) < 1e-6, "machine0 reaches the top of its table");
+    assert(tunedStats.speed > nextStats.speed && tunedStats.width < nextStats.width, "a tuned old machine is faster and narrower");
+    const painted = freshState();
+    tick(painted, 0.05, { covered: 0.995, drive: false });
+    assert(painted.phase === "open", "99% opens the counter");
+    const rich = freshState();
+    rich.earnedHere = 999999;
+    assert(!canPrestige(rich), "money alone does not move you");
 
     assert(RESORTS[RESORTS.length - 1].slope > RESORTS[0].slope * 4, "later slope is much longer");
     const slow = freshState();
@@ -949,7 +1204,8 @@
     assert(injuryRate(freshState(), 2) < 0.01, "tiny resort stays quiet");
 
     const moved = freshState();
-    moved.earnedHere = goalFor(0);
+    moved.day = goalFor(0) + 1;
+    moved.earnedHere = 4000;
     moved.cash = 4000;
     moved.pairs.ski1 = 5;
     moved.lift = 2;
@@ -962,23 +1218,22 @@
     assert(RESORTS[1].fuji && !RESORTS[0].fuji, "Fuji only on the Japanese resort");
     assert(moved.phase === "groom" && moved.metersLeft === RESORTS[1].slope, "new resort starts closed on a longer slope");
 
-    const run0 = simulate({ seed: 1, stopAtPrestige: true, seconds: 70 * 60 });
-    const run0b = simulate({ seed: 2, stopAtPrestige: true, seconds: 70 * 60 });
-    log.push("resort0 seed1 " + (run0.t / 60).toFixed(2) + " min buys " + run0.buys.length + " earned " + Math.round(run0.state.earnedHere));
-    log.push("resort0 seed2 " + (run0b.t / 60).toFixed(2) + " min buys " + run0b.buys.length);
+    const run0 = simulate({ seed: 1, stopAtPrestige: true, seconds: 140 * 60 });
+    const run0b = simulate({ seed: 2, stopAtPrestige: true, seconds: 140 * 60 });
+    log.push("resort0 seed1 day " + run0.state.day + " / " + goalFor(0) + " in " + (run0.t / 60).toFixed(1) + " min");
+    log.push("resort0 seed2 day " + run0b.state.day + " / " + goalFor(0) + " in " + (run0b.t / 60).toFixed(1) + " min");
     log.push(run0.buys.map(function (b) { return (b.t / 60).toFixed(1) + b.type + (b.id || ""); }).join(" "));
-    assert(run0.done, "seed 1 reaches the first move");
-    assert(run0.t >= 24 * 60 && run0.t <= 38 * 60, "first move is about 30 min (" + (run0.t / 60).toFixed(1) + ")");
-    assert(run0b.t >= 22 * 60 && run0b.t <= 40 * 60, "second seed stays near 30 min (" + (run0b.t / 60).toFixed(1) + ")");
+    assert(run0.done && run0.state.day > goalFor(0), "first resort progresses by days (" + run0.state.day + ")");
+    assert(run0b.done && run0b.state.day > goalFor(0), "second seed also moves by days (" + run0b.state.day + ")");
 
     const mid = freshState();
     mid.resort = 1;
     mid.shop = 1;
     mid.phase = "groom";
     mid.metersLeft = RESORTS[1].slope;
-    const run1 = simulate({ seed: 1, state: mid, stopAtPrestige: true, seconds: 120 * 60 });
-    log.push("resort1 seed1 " + (run1.t / 60).toFixed(2) + " min earned " + Math.round(run1.state.earnedHere) + " / " + goalFor(1));
-    assert(run1.done, "second resort can be finished");
+    const run1 = simulate({ seed: 1, state: mid, stopAtPrestige: true, seconds: 280 * 60 });
+    log.push("resort1 seed1 day " + run1.state.day + " / " + goalFor(1) + " in " + (run1.t / 60).toFixed(1) + " min");
+    assert(run1.done && run1.state.day > goalFor(1), "second resort progresses by more days");
     assert(run1.t > run0.t * 1.12, "the next climb takes longer (" + (run1.t / 60).toFixed(1) + " vs " + (run0.t / 60).toFixed(1) + ")");
 
     const early = earnRate(freshState());
@@ -997,8 +1252,11 @@
     LIFTS: LIFTS,
     SHOPS: SHOPS,
     MACHINE: MACHINE,
-    MACHINE_COST: MACHINE_COST,
+    MACHINE_NEXT: MACHINE_NEXT,
+    PAIR_COLORS: PAIR_COLORS,
+    SLOPE_WIDTH: SLOPE_WIDTH,
     ACHIEVEMENTS: ACHIEVEMENTS,
+    DAY_MINUTES: DAY_MINUTES,
     DAY_OPEN: DAY_OPEN,
     HELP_WINDOW: HELP_WINDOW,
     freshState: freshState,
@@ -1010,6 +1268,7 @@
     buyLift: buyLift,
     buyShop: buyShop,
     buyMachine: buyMachine,
+    buyTune: buyTune,
     hire: hire,
     fire: fire,
     canPrestige: canPrestige,
@@ -1021,6 +1280,10 @@
     networkMult: networkMult,
     groomDuration: groomDuration,
     groomSpeed: groomSpeed,
+    groomPct: groomPct,
+    machineStats: machineStats,
+    ensureModel: ensureModel,
+    colorName: colorName,
     injuryRate: injuryRate,
     earnRate: earnRate,
     dailyWage: dailyWage,

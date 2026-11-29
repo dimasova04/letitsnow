@@ -44,16 +44,23 @@
   };
 
   let state = loadState();
-  let playerX = startPlace();
-  let targetX = playerX;
+  const EYE = 1.62;
+  const WALK = 3.4;
+  const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
+  const SLOPE_RECT = { x0: -15, x1: 15, z0: -48, z1: -4 };
+  let cam = { x: 2.55, y: EYE, z: 5.05, yaw: 0, pitch: -0.04 };
+  let drivePose = { x: PARK.x, z: PARK.z, yaw: PARK.yaw };
   let driving = false;
-  let seated = !!(state.intro && state.intro.seated && !state.intro.done);
-  let slopeT = 0;
-  let driveDir = 1;
-  let keyGas = false;
-  let gasUntil = 0;
-  let wantSeat = false;
+  let bladeDown = false;
+  let strips = [];
+  const held = {};
   let briefSig = "";
+  if (state.intro && state.intro.seated && !state.intro.done) {
+    driving = true;
+    drivePose.x = -5;
+    drivePose.z = -8;
+    drivePose.yaw = 0;
+  }
   let tabletOpen = false;
   let tabletTab = "shop";
   let spot = null;
@@ -78,6 +85,7 @@
   }
   function setupIntro(s) {
     s.pairs.ski1 = 0;
+    s.rack = [];
     s.cash = 90;
     s.intro = {
       done: false,
@@ -94,21 +102,24 @@
   }
   function loadState() {
     if (q.get("fresh") === "1") localStorage.removeItem(SAVE);
+    let saved = null;
     try {
       const raw = JSON.parse(localStorage.getItem(SAVE) || "null");
       if (raw && raw.pairs && raw.staff && raw.phase) {
         if (!raw.intro) raw.intro = { done: true };
-        return raw;
+        saved = raw;
       }
     } catch (e) { /* fresh morning */ }
-    return setupIntro(R.freshState());
-  }
-  function startPlace() {
-    if (state.intro && !state.intro.done) return state.intro.seated ? SPOTS[1].x : 0;
-    return state.phase === "groom" ? SPOTS[1].x : 0;
+    const next = saved || setupIntro(R.freshState());
+    R.ensureModel(next);
+    return next;
   }
   function introOn() { return !!(state.intro && !state.intro.done); }
-  function nearGroomer() { return Math.abs(playerX - SPOTS[1].x) < 0.45; }
+  function nearMachine() {
+    const dx = cam.x - PARK.x;
+    const dz = cam.z - PARK.z;
+    return !driving && dx * dx + dz * dz < 9;
+  }
   function persist() {
     localStorage.setItem(SAVE, JSON.stringify(state));
   }
@@ -124,41 +135,110 @@
   }
   function take(events) {
     (events || []).forEach(function (e) {
-      if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "morning") {
+      if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "analog" || e.type === "morning") {
         say(e.text);
       }
       if (e.type === "upgrade" || e.type === "open") flash = 0.45;
-      if (e.type === "open") driving = false;
-      if (e.type === "morning") targetX = SPOTS[1].x;
+      if (e.type === "open") dismount();
+      if (e.type === "morning") {
+        driving = false;
+        resetPass();
+      }
     });
     if (tabletOpen) paintTablet();
     if (spot) paintSpot();
   }
 
-  function nearestSpot() {
-    let best = SPOTS[0];
-    let bestD = 99;
-    SPOTS.forEach(function (s) {
-      const d = Math.abs(playerX - s.x);
-      if (d < bestD) { best = s; bestD = d; }
-    });
-    return best;
+  function atCounter() {
+    return !driving && cam.z > 3.5 && cam.z < 5.9 && Math.abs(cam.x) < 3.3;
   }
-  function targetIndex() {
-    let best = 0;
-    let bestD = 99;
-    SPOTS.forEach(function (s, i) {
-      const d = Math.abs(targetX - s.x);
-      if (d < bestD) { best = i; bestD = d; }
-    });
-    return best;
+  function walkable(x, z) {
+    if (z >= 0.25 && z <= 5.85 && Math.abs(x) <= 3.35) {
+      const counter = z > 3.95 && z < 4.85 && Math.abs(x) < 2.25;
+      return !counter;
+    }
+    if (Math.abs(x) <= 1.7 && z > -0.2 && z < 0.9) return true;
+    if (z <= 0.25 && z >= -51 && Math.abs(x) <= 20) return true;
+    return false;
   }
-  function atCounter() { return Math.abs(playerX) < 0.55; }
-  function worldToScreen(wx) { return Math.round(W / 2 + (wx - playerX) * 96); }
+  function inDrive(x, z) {
+    if (x >= SLOPE_RECT.x0 && x <= SLOPE_RECT.x1 && z >= SLOPE_RECT.z0 && z <= SLOPE_RECT.z1) return true;
+    if (Math.abs(x) <= 16 && z <= -0.5 && z >= SLOPE_RECT.z1) return true;
+    return false;
+  }
+  function resetPass() {
+    strips = [];
+    bladeDown = false;
+    drivePose.x = PARK.x;
+    drivePose.z = PARK.z;
+    drivePose.yaw = PARK.yaw;
+  }
+  function dismount() {
+    if (!driving) return;
+    driving = false;
+    bladeDown = false;
+    cam.x = Math.max(-18, Math.min(18, drivePose.x + 1.6));
+    cam.z = Math.min(-0.8, drivePose.z + 1.4);
+    cam.yaw = drivePose.yaw;
+    drivePose.x = PARK.x;
+    drivePose.z = PARK.z;
+    drivePose.yaw = PARK.yaw;
+  }
+  function coverFraction() {
+    if (!strips.length) return 0;
+    const cols = 60;
+    const rows = 44;
+    const dx = (SLOPE_RECT.x1 - SLOPE_RECT.x0) / cols;
+    const dz = (SLOPE_RECT.z1 - SLOPE_RECT.z0) / rows;
+    const cells = new Uint8Array(cols * rows);
+    let n = 0;
+    for (let s = 0; s < strips.length; s++) {
+      const strip = strips[s];
+      const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - SLOPE_RECT.x0) / dx));
+      const c1 = Math.min(cols - 1, Math.floor((strip.x + strip.w / 2 - SLOPE_RECT.x0) / dx));
+      const r0 = Math.max(0, Math.floor((strip.z - strip.l / 2 - SLOPE_RECT.z0) / dz));
+      const r1 = Math.min(rows - 1, Math.floor((strip.z + strip.l / 2 - SLOPE_RECT.z0) / dz));
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const i = r * cols + c;
+          if (!cells[i]) { cells[i] = 1; n += 1; }
+        }
+      }
+    }
+    return n / (cols * rows);
+  }
+  function stampStrip(dist) {
+    const width = R.machineStats(state).width;
+    const alongZ = Math.abs(Math.cos(drivePose.yaw)) >= Math.abs(Math.sin(drivePose.yaw));
+    const piece = alongZ
+      ? { x: drivePose.x, z: drivePose.z, w: width, l: Math.max(0.35, dist) }
+      : { x: drivePose.x, z: drivePose.z, w: Math.max(0.35, dist), l: width };
+    const last = strips[strips.length - 1];
+    if (last && Math.abs(last.w - piece.w) < 0.08 && Math.abs(last.x - piece.x) < Math.max(0.25, width * 0.35)) {
+      const z0 = Math.min(last.z - last.l / 2, piece.z - piece.l / 2);
+      const z1 = Math.max(last.z + last.l / 2, piece.z + piece.l / 2);
+      if (z1 - z0 <= last.l + piece.l + 0.35) {
+        last.z = (z0 + z1) / 2;
+        last.l = Math.max(0.35, z1 - z0);
+        return;
+      }
+    }
+    if (last && Math.abs(last.l - piece.l) < 0.08 && Math.abs(last.z - piece.z) < Math.max(0.25, width * 0.35)) {
+      const x0 = Math.min(last.x - last.w / 2, piece.x - piece.w / 2);
+      const x1 = Math.max(last.x + last.w / 2, piece.x + piece.w / 2);
+      if (x1 - x0 <= last.w + piece.w + 0.35) {
+        last.x = (x0 + x1) / 2;
+        last.w = Math.max(0.35, x1 - x0);
+        return;
+      }
+    }
+    strips.push(piece);
+    if (strips.length > 160) strips.splice(0, strips.length - 160);
+  }
 
   function act(name, arg) {
     let events = [];
-    if (introOn() && name !== "sit" && name !== "drive" && name !== "gas" && name !== "open-shop" && name !== "serve") {
+    if (introOn() && name !== "sit" && name !== "drive" && name !== "blade" && name !== "gas" && name !== "open-shop" && name !== "serve") {
       const skiStep = introStep() === "skis" && name === "pair" && arg === "ski1";
       if (!skiStep) {
         say("Сначала утренние шаги");
@@ -170,20 +250,22 @@
     else if (name === "lift") events = R.buyLift(state);
     else if (name === "shop") events = R.buyShop(state);
     else if (name === "machine") events = R.buyMachine(state);
+    else if (name === "tune") events = R.buyTune(state);
     else if (name === "hire") events = R.hire(state, arg);
     else if (name === "fire") events = R.fire(state, arg);
     else if (name === "prestige") events = R.prestige(state);
     else if (name === "serve") events = R.serve(state);
     else if (name === "drive" || name === "sit") {
-      if (introOn()) sitSnowmobile();
-      else {
-        driving = !driving;
-        if (driving) { targetX = SPOTS[1].x; seated = true; }
-        else seated = false;
-        say(driving ? "Сели на снегоход" : "Слезли со снегохода");
+      const wasDriving = driving;
+      if (driving) dismount();
+      else mountMachine();
+      if (driving !== wasDriving) say(driving ? "Сели за машину" : "Слезли с машины");
+    } else if (name === "blade" || name === "gas") {
+      if (!driving) mountMachine();
+      if (driving) {
+        bladeDown = !bladeDown;
+        say(bladeDown ? "Ковш опущен" : "Ковш поднят");
       }
-    } else if (name === "gas") {
-      gasUntil = performance.now() + 1200;
     } else if (name === "open-shop") {
       openShop();
     }
@@ -195,19 +277,25 @@
     persist();
   }
 
-  function sitSnowmobile() {
-    if (!nearGroomer()) {
-      targetX = SPOTS[1].x;
-      wantSeat = true;
-      state.intro.msg = atCounter() ? "Выходите из магазина к снегоходу." : "Идёте к снегоходу.";
+  function mountMachine() {
+    if (!nearMachine() && !driving) {
+      if (introOn()) {
+        state.intro.msg = cam.z > 0.4 ? "Выйдите из магазина к машине." : "Подойдите к машине слева от окна.";
+      } else {
+        say("Подойдите к машине");
+      }
       return;
     }
-    wantSeat = false;
-    seated = true;
-    state.intro.seated = true;
-    state.intro.left = true;
-    state.intro.msg = "Вы на снегоходе. Два раза вверх и два раза вниз. Кнопка «Газ» или W.";
-    say("Сели на снегоход");
+    driving = true;
+    bladeDown = false;
+    drivePose.x = Math.max(SLOPE_RECT.x0 + 1, Math.min(SLOPE_RECT.x1 - 1, PARK.x));
+    drivePose.z = SLOPE_RECT.z1 - 0.3;
+    drivePose.yaw = 0;
+    if (introOn()) {
+      state.intro.seated = true;
+      state.intro.left = true;
+      state.intro.msg = "Вы за машиной. Опустите ковш (F) и закройте серый склон белыми полосами. На 99% можно открывать магазин.";
+    }
   }
 
   function openShop() {
@@ -222,46 +310,18 @@
     state.dayLeft = R.DAY_OPEN;
     state.spawnIn = 2.2;
     i.done = true;
-    seated = false;
-    driving = false;
-    playerX = 0;
-    targetX = 0;
+    dismount();
+    cam.x = 2.55;
+    cam.z = 5.05;
+    cam.yaw = 0;
     flash = 0.45;
     say("Магазин открыт");
   }
 
-  function driveLaps(dt, gas) {
-    const i = state.intro;
-    if (!seated || !gas || !i || i.groomed || state.phase !== "groom") return;
-    slopeT += driveDir * dt * 0.9;
-    if (driveDir > 0 && slopeT >= 1) {
-      slopeT = 1;
-      driveDir = -1;
-      i.ups += 1;
-      i.msg = "Вверх " + i.ups + " из 2. Теперь вниз, к магазину.";
-      say("Подъём " + i.ups);
-    } else if (driveDir < 0 && slopeT <= 0) {
-      slopeT = 0;
-      driveDir = 1;
-      i.downs += 1;
-      i.msg = "Вниз " + i.downs + " из 2.";
-      say("Спуск " + i.downs);
-    }
-    const slope = R.RESORTS[state.resort].slope;
-    const progress = Math.min(4, i.ups + i.downs) / 4;
-    state.metersLeft = Math.max(0, slope * (1 - progress));
-    if (i.ups >= 2 && i.downs >= 2) {
-      i.groomed = true;
-      state.metersLeft = 0;
-      i.msg = "Склон готов. Купите первые лыжи в магазин. Цену ставит касса.";
-      say("Склон прикатан");
-    }
-  }
-
   function introStep() {
     const i = state.intro;
-    if (!i.left) return "leave";
-    if (!i.seated) return "sit";
+    if (!i.left && cam.z > 0.4) return "leave";
+    if (!i.seated && !driving) return "sit";
     if (!i.groomed) return "groom";
     if ((state.pairs.ski1 || 0) < 1) return "skis";
     return "open";
@@ -270,7 +330,7 @@
   function startBrief() {
     if (!introOn()) return;
     state.intro.started = true;
-    state.intro.msg = "Сообщение: «Доброе утро. Магазин закрыт. Цель — внизу экрана.»";
+    state.intro.msg = "Доброе утро. Магазин закрыт, пока склон не готов. День кассы — 10 минут, к следующему курорту идут дни.";
     briefSig = "";
     persist();
   }
@@ -292,13 +352,13 @@
     const i = state.intro;
     const step = introStep();
     els.briefMsg.textContent = i.msg;
-    const sig = [step, i.ups, i.downs, i.msg, state.pairs.ski1 || 0, Math.floor(state.cash)].join("|");
+    const sig = [step, bladeDown ? 1 : 0, Math.round(R.groomPct(state)), i.msg, state.pairs.ski1 || 0, Math.floor(state.cash)].join("|");
     if (sig === briefSig) return;
     briefSig = sig;
     const items = [
       ["leave", "Выйти из магазина"],
-      ["sit", "Сесть на снегоход"],
-      ["groom", "Прокатить склон: вверх " + i.ups + "/2 и вниз " + i.downs + "/2"],
+      ["sit", "Сесть за машину"],
+      ["groom", "Опустить ковш и закрыть склон · " + Math.round(R.groomPct(state)) + "%"],
       ["skis", "Купить первые лыжи в магазин"],
       ["open", "Открыть магазин"],
     ];
@@ -309,18 +369,22 @@
       return "<li class=\"" + cls + "\">" + esc(it[1]) + "</li>";
     }).join("");
     let actions = "";
-    if (step === "sit") actions = btn("sit", "", "Сесть на снегоход", false);
-    else if (step === "groom") actions = btn("gas", "", "Газ", false);
+    if (step === "sit") actions = btn("sit", "", "Сесть за машину", false);
+    else if (step === "groom") actions = btn("blade", "", bladeDown ? "Поднять ковш" : "Опустить ковш", false);
     else if (step === "skis") actions = btn("pair", "ski1", "Купить учебные лыжи · 90 ₽", state.cash < 90);
     else if (step === "open") actions = btn("open-shop", "", "Открыть магазин", false);
     els.briefActions.innerHTML = actions;
   }
 
   function paintWalk() {
-    const here = nearestSpot().id;
-    els.walk.innerHTML = SPOTS.map(function (s) {
-      return '<button type="button" data-go="' + s.id + '" aria-pressed="' + (here === s.id) + '">' + s.name + "</button>";
-    }).join("");
+    els.walk.innerHTML = "";
+  }
+  function daysLabel(n) {
+    const n10 = n % 10;
+    const n100 = n % 100;
+    if (n10 === 1 && n100 !== 11) return n + " день";
+    if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return n + " дня";
+    return n + " дней";
   }
 
   function paintHud() {
@@ -328,14 +392,23 @@
     const guest = state.phase === "open" && atCounter() ? state.queue[0] : null;
     const sig = [
       state.phase, state.day, Math.floor(state.cash), state.earnedHere | 0,
-      guest ? guest.id : 0, nearestSpot().id, state.groomersWorking || 0, buckets.length,
-      introOn() ? introStep() : "play"
+      guest ? guest.id + (guest.analog ? "a" : "") : 0,
+      driving ? 1 : 0, bladeDown ? 1 : 0, nearMachine() ? 1 : 0,
+      Math.round(R.groomPct(state)), state.groomersWorking || 0, buckets.length,
+      introOn() ? introStep() : "play", spot || ""
     ].join("|");
     els.cash.textContent = rub(state.cash);
+    if (els.hint && !els.hint.dataset.set) {
+      els.hint.dataset.set = "1";
+      els.hint.textContent = "День кассы — 10 минут. К следующему курорту идут дни. WASD и мышь: шаг и взгляд, клик по виду захватывает курсор. E — сесть или ответить, F — ковш. Tab — планшет.";
+    }
     if (state.phase === "groom" && !introOn()) {
       els.banner.hidden = false;
-      els.banner.textContent = "Магазин закрыт. Склон " + Math.max(0, Math.ceil(state.metersLeft)) + " м из " + v.slope +
-        ". " + (state.groomersWorking ? "Ратракчики уже едут." : "Подойдите к снегоходу или нажмите G.");
+      const pct = Math.round(R.groomPct(state));
+      const how = driving
+        ? (bladeDown ? "Ковш опущен — ведите по склону." : "Опустите ковш (F), без него полоса не остаётся.")
+        : (state.groomersWorking ? "Ратракчики уже едут. Можно сесть самому (E)." : "Подойдите к машине и сядьте (E).");
+      els.banner.textContent = "Магазин закрыт. Склон " + pct + "%. " + how;
     } else if (introOn()) {
       els.banner.hidden = true;
     }
@@ -348,12 +421,15 @@
       : 0;
     els.rate.textContent = rub(perMin) + "/мин";
     els.mult.textContent = "×" + v.mult.toFixed(2);
-    const left = Math.max(0, v.goal - state.earnedHere);
     const next = v.nextResort;
+    const readyMove = state.day > v.goal;
+    const daysLeft = readyMove ? 0 : Math.max(0, v.goal - state.day + 1);
     els.goal.textContent = introOn()
       ? ""
       : (next
-        ? "До «" + next.name + "»: ещё " + rub(left) + ". Бонус сейчас ×" + v.mult.toFixed(2) + ", после переезда ×" + v.nextMult.toFixed(2) + ". Склон станет " + next.slope + " м."
+        ? (readyMove
+          ? "Можно переезжать в «" + next.name + "». Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + "."
+          : "До «" + next.name + "»: ещё " + daysLabel(daysLeft) + ". Сейчас день " + state.day + " из " + v.goal + ". Бонус ×" + v.mult.toFixed(2) + ".")
         : "Это последняя точка сети. Бонус ×" + v.mult.toFixed(2) + ".");
     if (state.phase !== "groom") {
       els.banner.hidden = true;
@@ -361,12 +437,13 @@
     }
     if (guest) {
       els.bubble.hidden = false;
-      els.bubble.innerHTML = "<strong>" + esc(guest.name) + ", пожалуйста</strong><button type=\"button\" id=\"serve-btn\">Ответить</button>";
+      els.bubble.innerHTML = "<strong>" + esc(guest.name) + ", пожалуйста</strong><button type=\"button\" id=\"serve-btn\">" + (guest.analog ? "Предложить другой цвет" : "Ответить") + "</button>";
     } else {
       els.bubble.hidden = true;
       els.bubble.innerHTML = "";
     }
     paintWalk();
+    paintSpot();
   }
 
   function row(title, detail, button) {
@@ -421,14 +498,20 @@
       }).join("");
     } else {
       html = row(v.shop.name, "Окошко растёт вместе с курортом", v.shopCost ? btn("shop", "", "Расширить · " + rub(v.shopCost), state.cash < v.shopCost) : "");
-      html += row(v.machine.name, "Склон " + v.slope + " м. Полный круг примерно " + (isFinite(v.groomSeconds) ? Math.round(v.groomSeconds) + " с" : "—"), v.machineCost ? btn("machine", "", "Современный ратрак · " + rub(v.machineCost), state.cash < v.machineCost) : "");
+      const nextMachine = v.machineLevel < R.MACHINE.length - 1 ? R.MACHINE[v.machineLevel + 1] : null;
+      html += row(
+        v.machine.name,
+        v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м · прокачка " + v.machineUp + "/" + v.machineUps + ". Утро силами машины около " + (isFinite(v.groomSeconds) ? Math.round(v.groomSeconds) + " с" : "—"),
+        (v.tuneCost ? btn("tune", "", "Прокачать · " + rub(v.tuneCost), state.cash < v.tuneCost) : "") +
+          (v.machineCost && nextMachine ? btn("machine", "", nextMachine.name + " · " + rub(v.machineCost), state.cash < v.machineCost) : "")
+      );
       html += row(v.lift.name, "Мест на склоне: " + v.lift.cap + (v.nextLift ? ". Дальше «" + v.nextLift.name + "»" : ""), v.liftCost ? btn("lift", "", "Улучшить · " + rub(v.liftCost), state.cash < v.liftCost) : "");
       if (v.nextResort) {
         const ready = R.canPrestige(state);
         html += row(
           "Переезд в «" + v.nextResort.name + "»",
-          "Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + ". Склон " + v.slope + " → " + v.nextResort.slope + " м. Касса начнётся заново, бонус останется.",
-          btn("prestige", "", ready ? "Переехать" : "Ещё " + rub(Math.max(0, v.goal - state.earnedHere)), !ready)
+          "Прогресс днями: " + state.day + " из " + v.goal + ". Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + ". Склон " + v.slope + " → " + v.nextResort.slope + " м. Касса начнётся заново, бонус останется.",
+          btn("prestige", "", ready ? "Переехать" : "Ещё " + daysLabel(Math.max(0, v.goal - state.day + 1)), !ready)
         );
       }
       html += "<ul class=\"ach\">" + R.ACHIEVEMENTS.map(function (a) {
@@ -441,15 +524,17 @@
 
   function paintSpot() {
     const v = R.view(state);
-    if (spot === "groomer") {
-      const drivingLabel = driving ? "Остановить" : (state.phase === "groom" ? "Ратрачить" : "Техника на месте");
+    if (driving || nearMachine()) {
+      const nextMachine = v.machineLevel < R.MACHINE.length - 1 ? R.MACHINE[v.machineLevel + 1] : null;
       els.spot.hidden = false;
       els.spot.innerHTML =
         "<h2>" + esc(v.machine.name) + "</h2>" +
-        "<p>Склон " + v.slope + " м. Осталось " + Math.max(0, Math.ceil(state.metersLeft)) + " м. Ратракчиков сегодня: " + (state.groomersWorking || 0) + ".</p>" +
-        (state.phase === "groom" ? '<button type="button" class="primary" data-act="drive">' + drivingLabel + "</button>" : "") +
-        (v.machineCost ? '<button type="button" class="primary" data-act="machine"' + (state.cash < v.machineCost ? " disabled" : "") + ">Купить современный ратрак · " + rub(v.machineCost) + "</button>" : "<p>Ратрак уже современный.</p>") +
-        '<button type="button" data-act="close-spot">Отойти</button>';
+        "<p>" + v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м. Склон " + Math.round(v.groomPct) + "%.</p>" +
+        (driving
+          ? '<button type="button" class="primary" data-act="blade">' + (bladeDown ? "Поднять ковш" : "Опустить ковш") + '</button><button type="button" data-act="drive">Слезть</button>'
+          : '<button type="button" class="primary" data-act="sit">Сесть</button>') +
+        (v.tuneCost ? '<button type="button" data-act="tune"' + (state.cash < v.tuneCost ? " disabled" : "") + ">Прокачать · " + rub(v.tuneCost) + "</button>" : "") +
+        (v.machineCost && nextMachine ? '<button type="button" data-act="machine"' + (state.cash < v.machineCost ? " disabled" : "") + ">" + esc(nextMachine.name) + " · " + rub(v.machineCost) + "</button>" : "");
     } else if (spot === "lift") {
       els.spot.hidden = false;
       els.spot.innerHTML =
@@ -466,6 +551,7 @@
   function openTablet(on) {
     tabletOpen = on;
     els.tablet.hidden = !on;
+    if (on && document.exitPointerLock) document.exitPointerLock();
     if (on) paintTablet();
   }
 
@@ -753,41 +839,105 @@
     hit.guest = null;
   }
 
-  function draw() {
-    if (!world) return;
-    const here = nearestSpot().id;
-    world.frame({
-      mode: seated && introOn() ? "drive" : here,
-      driveDir: driveDir,
+  function frameOpts() {
+    const stats = R.machineStats(state);
+    const rentals = [];
+    for (let i = 0; i < state.rentals.length; i++) {
+      const r = state.rentals[i];
+      rentals.push({ id: r.id, color: r.color });
+    }
+    const opts = {
       phase: state.phase,
       queue: state.queue.length,
       injuries: state.injuries,
-      machine: !!state.machine,
       name: (state.baseName || "Прокат").trim() || "Прокат",
-    });
+      camera: { x: cam.x, y: EYE, z: cam.z, yaw: cam.yaw, pitch: cam.pitch },
+      rentals: rentals,
+      dayT: state.phase === "open" && R.DAY_OPEN > 0 ? Math.max(0, Math.min(1, 1 - state.dayLeft / R.DAY_OPEN)) : 0,
+      machineLevel: stats.level,
+      groomWidth: stats.width,
+      strips: strips,
+    };
+    if (state.phase === "groom") opts.groomPct = R.groomPct(state);
+    if (driving) {
+      opts.drive = {
+        x: drivePose.x,
+        z: drivePose.z,
+        yaw: drivePose.yaw,
+        bladeDown: bladeDown,
+      };
+    }
+    return opts;
+  }
+
+  function draw() {
+    if (!world) return;
+    world.frame(frameOpts());
   }
 
   function step(now) {
     const dt = Math.min(0.25, (now - lastTick) / 1000) * speed;
     lastTick = now;
     if (dt > 0) {
-      const toward = targetX - playerX;
-      if (Math.abs(toward) > 0.02) playerX += Math.sign(toward) * Math.min(Math.abs(toward), dt * 1.7);
-      else playerX = targetX;
-      if (wantSeat && introOn() && nearGroomer()) sitSnowmobile();
-      if (introOn() && !state.intro.left && !atCounter()) {
-        state.intro.left = true;
-        state.intro.msg = "Вы вышли из магазина. Сядьте на снегоход.";
+      if (driving) {
+        const stats = R.machineStats(state);
+        let throttle = 0;
+        if (held.w || held.arrowup) throttle += 1;
+        if (held.s || held.arrowdown) throttle -= 0.55;
+        if (held.a || held.arrowleft) drivePose.yaw += dt * 1.35;
+        if (held.d || held.arrowright) drivePose.yaw -= dt * 1.35;
+        const fx = -Math.sin(drivePose.yaw);
+        const fz = -Math.cos(drivePose.yaw);
+        const stepM = stats.speed * throttle * dt;
+        const nx = drivePose.x + fx * stepM;
+        const nz = drivePose.z + fz * stepM;
+        const ox = drivePose.x;
+        const oz = drivePose.z;
+        if (inDrive(nx, nz)) { drivePose.x = nx; drivePose.z = nz; }
+        else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
+        else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
+        const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
+        const onRun = drivePose.x >= SLOPE_RECT.x0 && drivePose.x <= SLOPE_RECT.x1 && drivePose.z >= SLOPE_RECT.z0 && drivePose.z <= SLOPE_RECT.z1;
+        if (bladeDown && onRun && moved > 0.04) stampStrip(moved);
+      } else {
+        let mx = 0;
+        let mz = 0;
+        if (held.w || held.arrowup) mz -= 1;
+        if (held.s || held.arrowdown) mz += 1;
+        if (held.a || held.arrowleft) mx -= 1;
+        if (held.d || held.arrowright) mx += 1;
+        if (mx || mz) {
+          const len = Math.hypot(mx, mz) || 1;
+          const fx = -Math.sin(cam.yaw);
+          const fz = -Math.cos(cam.yaw);
+          const rx = Math.cos(cam.yaw);
+          const rz = -Math.sin(cam.yaw);
+          const dist = WALK * dt;
+          const nx = cam.x + (fx * (-mz) + rx * mx) / len * dist;
+          const nz = cam.z + (fz * (-mz) + rz * mx) / len * dist;
+          if (walkable(nx, nz)) { cam.x = nx; cam.z = nz; }
+          else if (walkable(nx, cam.z)) cam.x = nx;
+          else if (walkable(cam.x, nz)) cam.z = nz;
+        }
       }
-      if (auto && state.phase === "groom" && !introOn()) driving = true;
-      const gas = keyGas || gasUntil > now;
-      if (introOn()) driveLaps(dt, gas);
+      if (introOn() && !state.intro.left && cam.z < 0.35) {
+        state.intro.left = true;
+        state.intro.msg = "Вы вышли из магазина. Подойдите к машине и сядьте.";
+      }
+      const covered = strips.length ? coverFraction() : undefined;
       const events = R.tick(state, dt, {
-        drive: introOn() ? false : driving,
+        drive: auto && state.phase === "groom" && !introOn(),
         serve: auto && !(state.staff.sellers > 0),
+        covered: covered,
+        holdClosed: introOn(),
       });
       if (introOn() && state.phase === "open") state.phase = "groom";
       take(events);
+      if (introOn() && !state.intro.groomed && R.groomPct(state) >= 99) {
+        state.intro.groomed = true;
+        state.intro.msg = "Склон готов. Купите первые лыжи в магазин. Цену ставит касса.";
+        say("Склон прикатан");
+      }
       if (auto && state.phase === "open") {
         const suggestion = R.suggest(state);
         if (suggestion) take(R.applyAction(state, suggestion));
@@ -840,6 +990,7 @@
 
   canvas.addEventListener("click", function (e) {
     if (tabletOpen || !world) return;
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
     const picked = world.pick(e.clientX, e.clientY);
     if (!picked) return;
     if (picked.kind === "injured") {
@@ -852,18 +1003,18 @@
       persist();
       return;
     }
-    if (picked.kind === "machine") {
-      if (introOn()) { act("sit"); return; }
-      if (nearestSpot().id !== "groomer") targetX = SPOTS[1].x;
-      else { spot = "groomer"; paintSpot(); }
-      return;
+    if (picked.kind === "machine") { act("sit"); return; }
+    if (picked.kind === "lift") { spot = "lift"; hudSig = ""; paintSpot(); }
+  });
+
+  document.addEventListener("mousemove", function (e) {
+    if (document.pointerLockElement !== canvas) return;
+    const sens = 0.0022;
+    if (driving) drivePose.yaw -= e.movementX * sens;
+    else {
+      cam.yaw -= e.movementX * sens;
+      cam.pitch = Math.max(-1.15, Math.min(1.15, cam.pitch - e.movementY * sens));
     }
-    if (picked.kind === "lift") {
-      if (nearestSpot().id !== "lift") targetX = SPOTS[2].x;
-      else { spot = "lift"; paintSpot(); }
-      return;
-    }
-    if (picked.kind === "shop" && nearestSpot().id !== "counter") targetX = SPOTS[0].x;
   });
 
   document.body.addEventListener("click", function (e) {
@@ -873,21 +1024,8 @@
     if (t.id === "tab-btn") { openTablet(!tabletOpen); return; }
     if (t.id === "tablet-close") { openTablet(false); return; }
     if (t.dataset && t.dataset.tab) { tabletTab = t.dataset.tab; paintTablet(); return; }
-    if (t.dataset && t.dataset.go) {
-      const found = SPOTS.filter(function (s) { return s.id === t.dataset.go; })[0];
-      if (!found) return;
-      if (Math.abs(playerX - found.x) < 0.2 && (found.id === "groomer" || found.id === "lift")) {
-        if (introOn() && found.id === "groomer") act("sit");
-        else { spot = found.id; paintSpot(); }
-      } else {
-        targetX = found.x;
-        spot = null;
-        paintSpot();
-      }
-      return;
-    }
     if (t.dataset && t.dataset.act) {
-      if (t.dataset.act === "close-spot") { spot = null; paintSpot(); return; }
+      if (t.dataset.act === "close-spot") { spot = null; hudSig = ""; paintSpot(); return; }
       act(t.dataset.act, t.dataset.arg);
       return;
     }
@@ -895,13 +1033,17 @@
       if (window.confirm("Начать заново? Прогресс сотрётся.")) {
         localStorage.removeItem(SAVE);
         state = setupIntro(R.freshState());
-        playerX = 0;
-        targetX = 0;
+        R.ensureModel(state);
         driving = false;
-        seated = false;
-        wantSeat = false;
-        slopeT = 0;
-        driveDir = 1;
+        bladeDown = false;
+        strips = [];
+        cam.x = 2.55;
+        cam.z = 5.05;
+        cam.yaw = 0;
+        cam.pitch = -0.04;
+        drivePose.x = PARK.x;
+        drivePose.z = PARK.z;
+        drivePose.yaw = PARK.yaw;
         briefSig = "";
         hudSig = "";
         buckets.length = 0;
@@ -917,36 +1059,31 @@
       openTablet(!tabletOpen);
       return;
     }
-    if (key === "escape") { openTablet(false); spot = null; paintSpot(); return; }
-    if (key === "a" || key === "arrowleft") targetX = SPOTS[Math.max(0, targetIndex() - 1)].x;
-    if (key === "d" || key === "arrowright") targetX = SPOTS[Math.min(SPOTS.length - 1, targetIndex() + 1)].x;
-    if ((key === "w" || key === "arrowup") && introOn() && seated) {
-      keyGas = true;
+    if (key === "escape") { openTablet(false); spot = null; hudSig = ""; paintSpot(); return; }
+    if (key === "w" || key === "a" || key === "s" || key === "d" || key === "arrowup" || key === "arrowdown" || key === "arrowleft" || key === "arrowright") {
+      held[key] = true;
       e.preventDefault();
     }
-    if (key === "g") act(introOn() ? "sit" : "drive");
+    if (e.repeat) return;
+    if (key === "f" || key === "b") act("blade");
+    if (key === "g") act("drive");
     if (key === "e") {
-      if (introOn() && nearGroomer()) act("sit");
-      else {
-        const here = nearestSpot();
-        if (here.id === "groomer" || here.id === "lift") { spot = here.id; paintSpot(); }
-        else if (state.queue[0]) act("serve");
-      }
+      if (driving || nearMachine()) act("sit");
+      else if (atCounter() && state.queue[0]) act("serve");
+      else { spot = spot === "lift" ? null : "lift"; hudSig = ""; paintSpot(); }
     }
     if (key === " " && atCounter()) { e.preventDefault(); act("serve"); }
   });
 
   window.addEventListener("keyup", function (e) {
-    const key = e.key.toLowerCase();
-    if (key === "w" || key === "arrowup") keyGas = false;
+    held[e.key.toLowerCase()] = false;
   });
 
   window.addEventListener("resize", fit);
   if (auto && introOn()) {
     state.intro.done = true;
-    if ((state.pairs.ski1 || 0) < 1) state.pairs.ski1 = 1;
-    playerX = state.phase === "groom" ? SPOTS[1].x : 0;
-    targetX = playerX;
+    if (!state.rack.length) state.rack.push({ id: "ski1", color: R.PAIR_COLORS[0], out: false });
+    R.ensureModel(state);
   }
   world = window.ShopWorld && window.ShopWorld.create(canvas);
   fit();
@@ -958,14 +1095,16 @@
     view: function () { return R.view(state); },
     act: act,
     go: function (id) {
-      const found = SPOTS.filter(function (s) { return s.id === id; })[0];
-      if (found) targetX = found.x;
+      if (id === "groomer") { cam.x = PARK.x + 1.2; cam.z = PARK.z; }
+      else if (id === "lift") { cam.x = 1.6; cam.z = -6; }
+      else { cam.x = 2.55; cam.z = 5.05; }
     },
-    get playerX() { return playerX; },
-    set driving(v) { driving = !!v; },
+    get playerX() { return cam.x; },
+    set driving(v) { if (v && !driving) mountMachine(); else if (!v && driving) dismount(); },
     get driving() { return driving; },
-    get seated() { return seated; },
-    holdGas: function (v) { keyGas = !!v; },
+    get seated() { return driving; },
+    holdGas: function (v) { held.w = !!v; },
+    frameOpts: frameOpts,
     stepName: function () { return introOn() ? introStep() : "play"; },
     openTablet: openTablet,
   };
