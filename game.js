@@ -47,7 +47,7 @@
   };
 
   let state = loadState();
-  const EYE = 1.7;
+  const EYE = 1.61;
   const WALK = 3.4;
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
   const TABLE = { x: -1.55, z: 2.35 };

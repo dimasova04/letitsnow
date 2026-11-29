@@ -839,6 +839,9 @@
     });
     loadResort("character.glb", function (model) {
       if (!model) return;
+      const box = new THREE.Box3().setFromObject(model);
+      const h = box.max.y - Math.min(0, box.min.y);
+      if (h > 0.05) model.scale.setScalar(1.75 / h);
       characterTpl = model;
       while (guest.children.length) guest.remove(guest.children[0]);
       const fig = model.clone(true);
