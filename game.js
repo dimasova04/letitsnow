@@ -113,8 +113,9 @@
       groomed: false,
       shop: false,
       bought: false,
-      msg: "",
+      msg: "E — сесть на снегоход.",
     };
+    s.intro.started = true;
     return s;
   }
   function loadState() {
@@ -378,9 +379,11 @@
   function introAllows(name) {
     const step = introStep();
     if (name === "sit" || name === "drive" || name === "blade" || name === "gas" || name === "serve") return true;
-    if (name === "open-shop") return step === "shop";
-    if (name === "pair" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart") return step === "stock" || step === "lift";
-    if (name === "lift-start") return step === "lift";
+    if (name === "open-shop") return step === "rent";
+    if (name === "pair" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart") {
+      return step === "stock" || step === "lift" || step === "rent";
+    }
+    if (name === "lift-start") return step === "lift" || step === "rent";
     return false;
   }
 
@@ -401,7 +404,7 @@
     if (introOn()) {
       state.intro.seated = true;
       state.intro.left = true;
-      state.intro.msg = "Вы за машиной. Нос смотрит на гору. Ковш F, белые полосы — только на жёлтой полосе у подъёмника. Когда она закрыта, склон готов.";
+      state.intro.msg = "F — опустить ковш.";
     }
   }
 
@@ -419,8 +422,8 @@
     i.shop = true;
     dismount();
     flash = 0.45;
-    i.msg = "Магазин открыт. Компьютер в комнате отдыха принимает заказы: 5 пар лыж и 5 сноубордов. Коробка встанет на стол, её надо распаковать на стойку.";
-    say("Магазин открыт");
+    i.msg = "Прокат открыт. Гость берёт пару со стойки и платит ещё за пропуск. E — выдать.";
+    say("Прокат открыт");
   }
 
   function introStep() {
@@ -428,23 +431,60 @@
     const need = R.TUTORIAL_NEED;
     if (!i.seated && !driving) return "sit";
     if (!i.groomed) return "groom";
-    if (!i.shop) return "shop";
     if (R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "stock";
     if (!state.liftRunning) return "lift";
+    if (!i.shop) return "rent";
     return "done";
+  }
+
+  function stockHave(cat) {
+    let n = R.rackCount(state, cat);
+    (state.boxes || []).forEach(function (b) {
+      const g = R.GEAR[b.id];
+      if (g && g.cat === cat) n += 1;
+    });
+    return n;
+  }
+
+  function nextPrompt() {
+    const step = introStep();
+    const need = R.TUTORIAL_NEED;
+    if (step === "sit") return "E — сесть на снегоход.";
+    if (step === "groom") {
+      if (!driving) return "E — сесть на снегоход.";
+      if (!bladeDown) return "F — опустить ковш.";
+      return "W — вверх по жёлтой полосе.";
+    }
+    if (step === "stock") {
+      const ski = stockHave("ski");
+      const board = stockHave("board");
+      const boxes = (state.boxes || []).length;
+      if (boxes && ski >= need && board >= need) return "E у стола — распаковать на стойку.";
+      if (ski < need || board < need) {
+        return "E — компьютер. Учебные лыжи " + ski + "/" + need + ", сноуборды " + board + "/" + need + ".";
+      }
+      return "E у стола — распаковать на стойку.";
+    }
+    if (step === "lift") {
+      return state.liftRepaired
+        ? "E у башни — запустить подъёмник."
+        : "E у башни — починить и запустить, 100 ★.";
+    }
+    if (step === "rent") return "E у стойки — открыть прокат.";
+    return "E — выдать пару. К ней прибавляется пропуск.";
   }
 
   function maybeFinishIntro() {
     if (!introOn()) return;
     if (introStep() !== "done") return;
     state.intro.done = true;
-    say("Утро освоено. Каждое новое утро подъёмник стоит, пока его не запустите.");
+    say("Утро освоено. Гости идут только в открытый прокат. Каждое новое утро подъёмник стоит, пока его не запустите.");
   }
 
   function startBrief() {
     if (!introOn()) return;
     state.intro.started = true;
-    state.intro.msg = "Вы у снегохода, не в магазине. Сядьте и закройте жёлтую полосу. Склон готов — в кассе 1000 ★.";
+    state.intro.msg = "E — сесть на снегоход.";
     briefSig = "";
     persist();
   }
@@ -463,19 +503,20 @@
     }
     if (els.mark) els.mark.hidden = true;
     els.brief.hidden = false;
-    const i = state.intro;
     const step = introStep();
-    els.briefMsg.textContent = i.msg;
-    const sig = [step, bladeDown ? 1 : 0, Math.round(R.groomPct(state)), i.msg, R.rackCount(state, "ski"), R.rackCount(state, "board"), (state.boxes || []).length, Math.floor(state.cash)].join("|");
+    const prompt = nextPrompt();
+    state.intro.msg = prompt;
+    els.briefMsg.textContent = prompt;
+    const sig = [step, driving ? 1 : 0, bladeDown ? 1 : 0, prompt, R.rackCount(state, "ski"), R.rackCount(state, "board"), (state.boxes || []).length, Math.floor(state.cash), state.liftRunning ? 1 : 0].join("|");
     if (sig === briefSig) return;
     briefSig = sig;
     const need = R.TUTORIAL_NEED;
     const items = [
-      ["sit", "Сесть на снегоход"],
-      ["groom", "Опустить ковш и закрыть жёлтую полосу"],
-      ["shop", "Открыть магазин"],
-      ["stock", "На стойке лыжи " + R.rackCount(state, "ski") + "/" + need + " · сноуборды " + R.rackCount(state, "board") + "/" + need],
-      ["lift", "У подъёмника: починить и запустить"],
+      ["sit", "E — сесть"],
+      ["groom", "F, затем W по жёлтой полосе"],
+      ["stock", "E — компьютер, лыжи " + R.rackCount(state, "ski") + "/" + need + " · сноуборды " + R.rackCount(state, "board") + "/" + need],
+      ["lift", "E — башня, 100 ★"],
+      ["rent", "E — открыть прокат"],
     ];
     const order = items.map(function (it) { return it[0]; });
     const at = order.indexOf(step);
@@ -555,7 +596,18 @@
         : "Это последняя точка сети. Бонус ×" + v.mult.toFixed(2) + ".");
     if (guest && !promptsHidden) {
       els.bubble.hidden = false;
-      els.bubble.innerHTML = "<strong>" + esc(guest.name) + "</strong><button type=\"button\" id=\"serve-btn\">" + (guest.analog ? "Другой цвет" : "Ответить") + "</button>";
+      let ask = "E — ответить.";
+      let button = "Ответить";
+      if (guest.kind === "gear") {
+        ask = guest.analog
+          ? esc(R.colorName(guest.analog)) + ". E — другой цвет. Пропуск к оплате."
+          : (guest.color != null ? esc(R.colorName(guest.color)) + ". " : "") + "E — выдать. Пропуск к оплате.";
+        button = guest.analog ? "Другой цвет" : "Выдать";
+      } else if (guest.kind === "pass") {
+        ask = "E — продать пропуск.";
+        button = "Пропуск";
+      }
+      els.bubble.innerHTML = "<strong>" + esc(guest.name) + "</strong> " + ask + "<button type=\"button\" id=\"serve-btn\">" + button + "</button>";
     } else {
       els.bubble.hidden = true;
       els.bubble.innerHTML = "";
@@ -1093,17 +1145,20 @@
       take(events);
       if (introOn() && !state.intro.groomed && R.groomPct(state) >= 99) {
         state.intro.groomed = true;
-        state.intro.shop = true;
-        state.phase = "open";
         state.metersLeft = 0;
-        state.dayLeft = R.DAY_OPEN;
-        state.spawnIn = 2.2;
-        state.intro.msg = "Склон готов. В кассе 1000 ★. Магазин открыт.";
+        state.intro.msg = "Склон готов. В кассе 1000 ★.";
         say("Склон готов");
       }
-      if (introOn() && introStep() === "lift" && !state.intro.liftTold) {
-        state.intro.liftTold = true;
-        state.intro.msg = "Пять лыж и пять сноубордов на стойке. Выйдите к подъёмнику: 100 ★ чинят его и запускают. Каждое утро он снова стоит, пока не купите автозапуск.";
+      if (state.phase === "open" && state.intro && state.intro.done && !state.intro.fallShown && !state.injuries.length) {
+        let skier = null;
+        state.rentals.forEach(function (r) {
+          if ((r.phase === "up" || r.phase === "down") && r.rid != null) skier = r;
+        });
+        if (skier) {
+          state.intro.fallShown = true;
+          state.injuries.push({ id: state.nextId++, rid: skier.rid, left: R.HELP_WINDOW, x: skier.x, z: skier.z });
+          say("На полосе упали. Клик по ! из окна, 10 секунд.");
+        }
       }
       maybeFinishIntro();
       if (auto && state.phase === "open") {
@@ -1158,6 +1213,11 @@
     const picked = world.pick(e.clientX, e.clientY);
     if (!picked) return;
     if (picked.kind === "injured") {
+      const insideShop = !driving && cam.z >= 0.4 && cam.z <= 5.85 && Math.abs(cam.x) <= 3.35;
+      if (!insideShop) {
+        say("Знак виден из окна магазина");
+        return;
+      }
       take(R.help(state, picked.id));
       persist();
       return;
@@ -1259,9 +1319,9 @@
     const step = introStep();
     if (step === "sit") act("sit");
     else if (step === "groom") act("blade");
-    else if (step === "shop") act("open-shop");
     else if (step === "stock" && atTable() && (state.boxes || []).length) act("unpack");
     else if (step === "lift") act("lift-start");
+    else if (step === "rent" && atCounter()) act("open-shop");
   }
 
   window.addEventListener("keydown", function (e) {
@@ -1297,6 +1357,7 @@
         if (opening) say("Сели за компьютер");
       }
       else if (atTable() && (state.boxes || []).length) act("unpack");
+      else if (atCounter() && introOn() && introStep() === "rent") act("open-shop");
       else if (atCounter() && state.queue[0]) act("serve");
       else if (atLift()) act("lift-start");
     }

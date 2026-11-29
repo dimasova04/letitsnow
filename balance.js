@@ -19,7 +19,7 @@
   const RENTAL_HOLD = 20;
   const RENTAL_RUNS = 2;
   const LESSON = 20;
-  const HELP_WINDOW = 8;
+  const HELP_WINDOW = 10;
   const PAIR_CAP = 6;
 
   const RESORTS = [
@@ -159,6 +159,12 @@
   }
   function pairCost(state, id) {
     const g = GEAR[id];
+    // The first morning's 1000 ★ has to buy five starter skis, five starter
+    // boards, and still leave the 100 ★ lift repair.
+    if (state.intro && !state.intro.done && gearOwned(state, id) < TUTORIAL_NEED) {
+      if (id === "ski1") return 40;
+      if (id === "board1") return 50;
+    }
     return Math.round(g.cost0 * Math.pow(g.growth, gearOwned(state, id)) * costScale(state));
   }
   function nextShopCost(state) {
@@ -362,13 +368,18 @@
     const w = weights(state.resort);
     const lift = liftOverride == null ? state.lift : liftOverride;
     let per = 0;
+    let gearFlow = 0;
     GEAR_LIST.forEach(function (g) {
       const demand = ar * (w[g.id] || 0);
       const cap = (state.pairs[g.id] || 0) / g.hold;
-      per += Math.min(demand, cap) * priceOf(state, "gear", g.id);
+      const served = Math.min(demand, cap);
+      gearFlow += served;
+      per += served * priceOf(state, "gear", g.id);
     });
     const passCap = LIFTS[lift].cap / PASS_HOLD;
-    per += Math.min(ar * w.pass, passCap) * priceOf(state, "pass", null, lift);
+    // Every rented pair also buys one lift pass. Pass-only guests share the seats.
+    const passFlow = Math.min(passCap, gearFlow + ar * (w.pass || 0));
+    per += passFlow * priceOf(state, "pass", null, lift);
     const tCap = (state.staff.trainers || 0) / LESSON;
     per += Math.min(ar * w.trainer, tCap) * priceOf(state, "trainer");
     const people = expectedPeople(state, lift);
@@ -447,7 +458,7 @@
     r.run = runs[i];
   }
 
-  // Falls sit in the glass of the rental window. Graphics maps 0..1 to x -2..2 at z -3.2.
+  // A fall is a 10-second mark above a guest already skiing the yellow lane.
   function windowFallX(rng) {
     return 0.30 + rng() * 0.40;
   }
@@ -541,7 +552,31 @@
     syncStock(state);
   }
 
+  function dayOneRequest(state, rng) {
+    const free = [];
+    (state.rack || []).forEach(function (p) {
+      if (!p.out && (p.id === "ski1" || p.id === "board1")) free.push(p);
+    });
+    if (!free.length) {
+      return {
+        kind: "gear",
+        id: rng() < 0.5 ? "ski1" : "board1",
+        color: PAIR_COLORS[Math.floor(rng() * PAIR_COLORS.length)],
+      };
+    }
+    const pair = free[Math.floor(rng() * free.length)];
+    const roll = rng();
+    if (roll < 0.78) return { kind: "gear", id: pair.id, color: pair.color };
+    if (roll < 0.92) {
+      let color = PAIR_COLORS[Math.floor(rng() * PAIR_COLORS.length)];
+      if (color === pair.color) color = PAIR_COLORS[(PAIR_COLORS.indexOf(pair.color) + 3) % PAIR_COLORS.length];
+      return { kind: "gear", id: pair.id, color: color };
+    }
+    return { kind: "gear", id: rng() < 0.5 ? "ski2" : "board2", color: PAIR_COLORS[0] };
+  }
+
   function rollRequest(state, rng) {
+    if ((state.day || 1) <= 1 && (state.resort || 0) === 0) return dayOneRequest(state, rng);
     const w = weights(state.resort);
     let x = rng();
     const keys = Object.keys(w);
@@ -618,6 +653,7 @@
       const g = GEAR[guest.gear];
       const rental = {
         id: guest.gear,
+        rid: state.nextId++,
         cat: g.cat,
         left: RENTAL_HOLD,
         color: pair.color,
@@ -625,8 +661,21 @@
       };
       placeRental(rental);
       state.rentals.push(rental);
-      const amount = pay(state, priceOf(state, "gear", guest.gear), events);
-      events.push({ type: "sale", text: guest.name + " +" + amount + " ★", amount: amount, kind: "gear", color: pair.color });
+      const gearAmount = pay(state, priceOf(state, "gear", guest.gear), events);
+      let passAmount = 0;
+      if (state.liftRepaired && state.liftRunning && state.passes.length < liftCap(state)) {
+        state.passes.push(PASS_HOLD);
+        passAmount = pay(state, priceOf(state, "pass"), events);
+      }
+      const amount = gearAmount + passAmount;
+      const passText = passAmount ? ", пропуск +" + passAmount + " ★" : "";
+      events.push({
+        type: "sale",
+        text: guest.name + " +" + gearAmount + " ★" + passText,
+        amount: amount,
+        kind: "gear",
+        color: pair.color,
+      });
       return true;
     }
     const why = refuseReason(state, guest);
@@ -764,9 +813,15 @@
     ensureModel(state);
     state.time += dt;
 
+    for (let i = state.injuries.length - 1; i >= 0; i--) {
+      state.injuries[i].left -= dt;
+      if (state.injuries[i].left <= 0) state.injuries.splice(i, 1);
+    }
+
     for (let i = state.rentals.length - 1; i >= 0; i--) {
       const r = state.rentals[i];
-      r.left -= dt;
+      const down = (state.injuries || []).some(function (inj) { return inj.rid != null && inj.rid === r.rid; });
+      if (!down) r.left -= dt;
       placeRental(r);
       if (r.left <= 0) {
         state.rentals.splice(i, 1);
@@ -808,8 +863,19 @@
     }
 
     for (let i = state.injuries.length - 1; i >= 0; i--) {
-      state.injuries[i].left -= dt;
-      if (state.injuries[i].left <= 0) state.injuries.splice(i, 1);
+      const inj = state.injuries[i];
+      if (inj.rid != null) {
+        let guest = null;
+        for (let g = 0; g < state.rentals.length; g++) {
+          if (state.rentals[g].rid === inj.rid) guest = state.rentals[g];
+        }
+        if (!guest) {
+          state.injuries.splice(i, 1);
+          continue;
+        }
+        inj.x = guest.x;
+        inj.z = guest.z;
+      }
     }
 
     if ((state.staff.rescuers || 0) > 0 && state.injuries.length) {
@@ -823,12 +889,23 @@
 
     const people = peopleOnSlope(state);
     if (people > 0 && state.injuries.length < 3 && rng() < injuryRate(state, people) * dt) {
-      state.injuries.push({
-        id: state.nextId++,
-        left: HELP_WINDOW,
-        x: windowFallX(rng),
-      });
-      events.push({ type: "injury", text: "У окна проката кто-то упал" });
+      let skier = null;
+      for (let s = 0; s < state.rentals.length; s++) {
+        const r = state.rentals[s];
+        const riding = r.phase === "up" || r.phase === "down";
+        const busy = state.injuries.some(function (inj) { return inj.rid === r.rid; });
+        if (riding && r.rid != null && !busy) skier = r;
+      }
+      if (skier) {
+        state.injuries.push({
+          id: state.nextId++,
+          rid: skier.rid,
+          left: HELP_WINDOW,
+          x: skier.x,
+          z: skier.z,
+        });
+        events.push({ type: "injury", text: "На жёлтой полосе кто-то упал. Знак держится 10 секунд." });
+      }
     }
 
     state.dayLeft -= dt;
@@ -838,7 +915,7 @@
     }
 
     state.spawnIn -= dt;
-    if (state.spawnIn <= 0) {
+    if (state.phase === "open" && state.spawnIn <= 0) {
       if (state.queue.length < 4) pushCustomer(state, rollRequest(state, rng));
       state.spawnIn = arrivalInterval(state) * (0.78 + rng() * 0.44);
     }
@@ -1416,6 +1493,20 @@
     const helped = help(fall, 9);
     assert(fall.injuries.length === 0 && fall.cash > 0, "clicking a fall pays a bonus");
     assert(helped.some(function (e) { return e.type === "rescue" && e.manual; }), "the window click is the rescue bonus");
+    assert(HELP_WINDOW === 10, "a fall mark lasts 10 seconds");
+    const waited = freshState();
+    waited.phase = "open";
+    waited.dayLeft = 40;
+    waited.spawnIn = 99;
+    waited.rentals = [{ id: "ski1", rid: 7, left: 12, color: PAIR_COLORS[0], lane: 0, phase: "down", x: 15.9, z: -80 }];
+    waited.injuries = [{ id: 4, rid: 7, left: HELP_WINDOW, x: 15.9, z: -80 }];
+    const heldLeft = waited.rentals[0].left;
+    tick(waited, 9, { serve: false, rng: function () { return 0.999; } });
+    assert(waited.injuries.length === 1 && waited.cash === 0, "the mark stays up through the first 9 seconds");
+    assert(waited.rentals[0].left === heldLeft, "a fallen guest waits on the yellow lane");
+    tick(waited, 1.2, { serve: false, rng: function () { return 0.999; } });
+    assert(waited.injuries.length === 0 && waited.cash === 0, "after 10 seconds the mark is gone and pays nothing");
+    assert(waited.rentals.length === 1 && waited.rentals[0].left < heldLeft, "the guest gets up and skis on");
 
     const analog = freshState();
     analog.phase = "open";
@@ -1490,6 +1581,56 @@
     assert(boxed.boxes.length === 1 && boxed.rack.length === 0, "an order arrives as a box");
     unpackOne(boxed);
     assert(boxed.boxes.length === 0 && rackCount(boxed, "ski") === 1, "unpacking puts the pair on the rack");
+    const lesson = freshState();
+    lesson.intro = { done: false };
+    lesson.cash = GROOM_REWARD;
+    lesson.rack = [];
+    lesson.pairs.ski1 = 0;
+    for (let n = 0; n < TUTORIAL_NEED; n++) {
+      buyPair(lesson, "ski1");
+      buyPair(lesson, "board1");
+    }
+    assert(lesson.boxes.length === TUTORIAL_NEED * 2, "the first morning orders five skis and five boards");
+    while (lesson.boxes.length) unpackOne(lesson);
+    assert(rackCount(lesson, "ski") === 5 && rackCount(lesson, "board") === 5, "both racks fill from those boxes");
+    assert(lesson.cash >= LIFT_REPAIR, "the till still covers the lift after the starter order");
+    const closedShop = freshState();
+    closedShop.phase = "groom";
+    closedShop.dayLeft = 40;
+    closedShop.spawnIn = 0;
+    tick(closedShop, 8, { serve: true, rng: makeRng(11) });
+    assert(closedShop.queue.length === 0, "no guests before the shop opens");
+    const shopDay = freshState();
+    shopDay.phase = "open";
+    shopDay.day = 1;
+    shopDay.dayLeft = 80;
+    shopDay.liftRepaired = true;
+    shopDay.liftRunning = true;
+    shopDay.rack = [
+      { id: "ski1", color: PAIR_COLORS[0], out: false },
+      { id: "board1", color: PAIR_COLORS[1], out: false },
+    ];
+    shopDay.pairs.ski1 = 1;
+    shopDay.pairs.board1 = 1;
+    ensureModel(shopDay);
+    const asked = {};
+    for (let n = 0; n < 16; n++) {
+      shopDay.queue = [];
+      shopDay.spawnIn = 0;
+      tick(shopDay, 0.05, { serve: false, rng: makeRng(20 + n) });
+      shopDay.queue.forEach(function (g) { asked[g.gear] = (asked[g.gear] || 0) + 1; });
+    }
+    assert(asked.ski1 || asked.board1, "day one rents the first skis or snowboards");
+    Object.keys(asked).forEach(function (id) {
+      assert(id === "ski1" || id === "board1" || id === "ski2" || id === "board2", "day one stays on starter gear");
+    });
+    shopDay.queue = [];
+    forceCustomer(shopDay, { kind: "gear", id: "ski1", color: PAIR_COLORS[0] });
+    const withPass = serve(shopDay);
+    const gearPrice = priceOf(shopDay, "gear", "ski1");
+    const passPrice = priceOf(shopDay, "pass");
+    assert(withPass.some(function (e) { return e.type === "sale" && e.amount === gearPrice + passPrice; }), "a rental also pays the lift pass");
+    assert(shopDay.passes.length === 1 && shopDay.cash === gearPrice + passPrice, "the pass is fixed income on top of the gear");
     const broken = freshState();
     broken.phase = "open";
     broken.dayLeft = 40;

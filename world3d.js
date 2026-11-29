@@ -1750,15 +1750,44 @@
       });
     }
 
+    const fallMarkMap = (function () {
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 160;
+      const g = c.getContext("2d");
+      g.clearRect(0, 0, 128, 160);
+      g.fillStyle = "#e23e3e";
+      g.beginPath();
+      g.moveTo(64, 8);
+      g.lineTo(118, 148);
+      g.lineTo(10, 148);
+      g.closePath();
+      g.fill();
+      g.fillStyle = "#fff6ea";
+      g.font = "700 92px Georgia, serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText("!", 64, 96);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+
     function syncInjured(list) {
       while (injuredRoot.children.length) injuredRoot.remove(injuredRoot.children[0]);
       list.forEach(function (inj) {
-        const fig = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.9, 0.4), mat(0xc4374a));
-        const x = -2 + (inj.x || 0.5) * 4;
-        fig.position.set(x, 1.05, -0.2);
-        fig.userData.kind = "injured";
-        fig.userData.id = inj.id;
-        injuredRoot.add(fig);
+        if (typeof inj.x !== "number" || typeof inj.z !== "number") return;
+        if (Math.abs(inj.x) < 8) return;
+        const mark = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.62, 0.78),
+          new THREE.MeshBasicMaterial({ map: fallMarkMap, transparent: true, depthTest: false, side: THREE.DoubleSide })
+        );
+        mark.position.set(inj.x, snowY(inj.x, inj.z) + 2.15, inj.z);
+        mark.lookAt(camera.position);
+        mark.userData.kind = "injured";
+        mark.userData.id = inj.id;
+        mark.renderOrder = 5;
+        injuredRoot.add(mark);
       });
     }
 
