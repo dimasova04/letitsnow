@@ -463,6 +463,32 @@ canvas {
 .ach li { padding: 4px 0; color: #c8b4a4; }
 .ach li.on { color: var(--lamp); }
 
+.launch {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 18, 28, 0.72);
+}
+.launch[hidden] { display: none !important; }
+.launch-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 22px 18px;
+  background: rgba(20, 28, 40, 0.94);
+  border: 1px solid #6a5144;
+  border-radius: 12px;
+  color: #fff6ea;
+}
+.launch-card h2 { margin: 0 0 14px; font-size: 28px; color: var(--snow); }
+.launch-card button { margin: 0 8px 8px 0; }
+#launch-settings-panel[hidden] { display: none !important; }
+.set-row { display: block; margin: 10px 0; color: #d7e4f2; font-size: 14px; }
+.set-row input { display: block; width: 100%; margin-top: 6px; }
+.key-list { margin: 12px 0; padding-left: 18px; color: #c5d4e4; font-size: 13px; }
+.key-list li { margin: 4px 0; }
+
 @media (max-width: 720px) {
   .top, .stats { flex-wrap: wrap; }
   h1 { font-size: 22px; }

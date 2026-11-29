@@ -156,6 +156,9 @@
       if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "analog" || e.type === "morning" || e.type === "nope") {
         say(e.text);
       }
+      if (window.SnowAudio && ((e.type === "sale" && e.kind === "gear") || e.type === "return")) {
+        window.SnowAudio.hum();
+      }
       if (e.type === "upgrade" || e.type === "open") flash = 0.45;
       if (e.type === "open") dismount();
       if (e.type === "morning") {
@@ -1084,7 +1087,58 @@
     world.frame(frameOpts());
   }
 
+  let playing = auto;
+  let lookSens = 0.0022;
+  const SETTINGS_KEY = "let-it-snow-settings";
+
+  function loadSettings() {
+    let sens = 100;
+    let vol = 60;
+    try {
+      const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+      if (raw && typeof raw.sens === "number") sens = raw.sens;
+      if (raw && typeof raw.vol === "number") vol = raw.vol;
+    } catch (e) { /* defaults */ }
+    sens = Math.max(40, Math.min(220, sens));
+    vol = Math.max(0, Math.min(100, vol));
+    lookSens = 0.0022 * (sens / 100);
+    if (window.SnowAudio) window.SnowAudio.setVolume(vol / 100);
+    const sensEl = document.getElementById("set-sens");
+    const volEl = document.getElementById("set-vol");
+    if (sensEl) sensEl.value = String(sens);
+    if (volEl) volEl.value = String(vol);
+  }
+
+  function saveSettings() {
+    const sensEl = document.getElementById("set-sens");
+    const volEl = document.getElementById("set-vol");
+    const sens = sensEl ? Number(sensEl.value) : 100;
+    const vol = volEl ? Number(volEl.value) : 60;
+    lookSens = 0.0022 * (sens / 100);
+    if (window.SnowAudio) window.SnowAudio.setVolume(vol / 100);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sens: sens, vol: vol }));
+  }
+
+  function beginPlay() {
+    if (playing) return;
+    playing = true;
+    const launch = document.getElementById("launch");
+    if (launch) launch.hidden = true;
+    lastTick = performance.now();
+    if (window.SnowAudio) {
+      window.SnowAudio.syncDay(state.day || 1);
+      window.SnowAudio.start();
+    }
+  }
+
   function step(now) {
+    if (!playing) {
+      lastTick = now;
+      draw();
+      requestAnimationFrame(step);
+      return;
+    }
+    if (window.SnowAudio) window.SnowAudio.syncDay(state.day || 1);
     const dt = Math.min(0.25, (now - lastTick) / 1000) * speed;
     lastTick = now;
     if (dt > 0) {
@@ -1208,7 +1262,7 @@
   }
 
   canvas.addEventListener("click", function (e) {
-    if (tabletOpen || !world) return;
+    if (!playing || tabletOpen || !world) return;
     if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
     const picked = world.pick(e.clientX, e.clientY);
     if (!picked) return;
@@ -1233,7 +1287,8 @@
 
   document.addEventListener("mousemove", function (e) {
     if (document.pointerLockElement !== canvas) return;
-    const sens = 0.0022;
+    if (!playing) return;
+    const sens = lookSens;
     if (driving) drivePose.yaw -= e.movementX * sens;
     else {
       cam.yaw -= e.movementX * sens;
@@ -1243,6 +1298,18 @@
 
   document.body.addEventListener("click", function (e) {
     const t = e.target;
+    if (t.id === "launch-start") { beginPlay(); return; }
+    if (t.id === "launch-settings") {
+      document.getElementById("launch-home").hidden = true;
+      document.getElementById("launch-settings-panel").hidden = false;
+      return;
+    }
+    if (t.id === "launch-back") {
+      document.getElementById("launch-settings-panel").hidden = true;
+      document.getElementById("launch-home").hidden = false;
+      return;
+    }
+    if (!playing) return;
     if (t.id === "intro-go") { startBrief(); return; }
     if (t.id === "prompt-hide" || t.id === "brief-hide" || t.id === "banner-hide" || t.id === "bubble-hide") {
       promptsHidden = true;
@@ -1325,6 +1392,7 @@
   }
 
   window.addEventListener("keydown", function (e) {
+    if (!playing) return;
     const key = (e.key || "").toLowerCase();
     const code = e.code || "";
     if (key === "tab") {
@@ -1380,6 +1448,23 @@
     state.intro.done = true;
     if (!state.rack.length) state.rack.push({ id: "ski1", color: R.PAIR_COLORS[0], out: false });
     R.ensureModel(state);
+  }
+  loadSettings();
+  ["set-sens", "set-vol"].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", function () {
+      saveSettings();
+      if (id === "set-vol" && window.SnowAudio) window.SnowAudio.start();
+    });
+  });
+  if (auto) {
+    const launch = document.getElementById("launch");
+    if (launch) launch.hidden = true;
+    if (window.SnowAudio) {
+      window.SnowAudio.syncDay(state.day || 1);
+      window.SnowAudio.start();
+    }
   }
   world = window.ShopWorld && window.ShopWorld.create(canvas);
   fit();

@@ -68,6 +68,36 @@
     </footer>
   </div>
 
+  <div id="launch" class="launch">
+    <div class="launch-card">
+      <p class="mark-kicker">Let it Snow</p>
+      <h2>Горка</h2>
+      <div id="launch-home">
+        <button type="button" id="launch-start" class="primary">Старт</button>
+        <button type="button" id="launch-settings">Настройки</button>
+      </div>
+      <div id="launch-settings-panel" hidden>
+        <label class="set-row">Чувствительность мыши
+          <input id="set-sens" type="range" min="40" max="220" value="100">
+        </label>
+        <label class="set-row">Громкость
+          <input id="set-vol" type="range" min="0" max="100" value="60">
+        </label>
+        <ul class="key-list">
+          <li>W A S D — ход, на снегоходе газ и поворот</li>
+          <li>Мышь — взгляд вокруг игрока</li>
+          <li>E — снегоход, компьютер, стол, подъёмник, выдача</li>
+          <li>F — ковш</li>
+          <li>H — скрыть подсказки</li>
+          <li>Enter — шаг обучения</li>
+          <li>Esc — закрыть компьютер</li>
+          <li>Клик по «!» из окна магазина — премия, 10 секунд</li>
+        </ul>
+        <button type="button" id="launch-back">Назад</button>
+      </div>
+    </div>
+  </div>
+
   <div id="tablet" hidden>
     <div class="tablet-head">
       <strong>Let it Snow</strong>
@@ -82,6 +112,7 @@
   <script src="vendor/GLTFLoader.js"></script>
   <script src="balance.js"></script>
   <script src="world3d.js"></script>
+  <script src="audio.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

@@ -893,24 +893,26 @@
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
         const gy = typeof drive.y === "number" ? drive.y : 0;
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-        look.set(drive.x - fx * 11, gy + 6.4, drive.z - fz * 11);
+        look.set(drive.x - fx * 11, gy + 5.6, drive.z - fz * 11);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
         else chasePos.lerp(look, 1 - Math.exp(-0.016 * 7));
         camera.position.copy(chasePos);
-        look.set(drive.x + fx * 8, gy + 1.6, drive.z + fz * 8);
-        camera.lookAt(look);
+        camera.lookAt(drive.x, gy + 1.35, drive.z);
       } else if (opts.camera && typeof opts.camera.x === "number") {
         chaseInit = false;
         const yaw = opts.camera.yaw || 0;
-        const pitch = opts.camera.pitch || 0;
-        const indoors = (opts.camera.z > 0.35 && Math.abs(opts.camera.x) < 4.2) ||
-          (opts.camera.x > 4.3 && opts.camera.x < 10 && opts.camera.z > 0.1 && opts.camera.z < 5.1);
+        const pitch = Math.max(-1.05, Math.min(1.05, opts.camera.pitch || 0));
+        const px = opts.camera.x;
+        const py = opts.camera.y || 1.7;
+        const pz = opts.camera.z;
+        const indoors = (pz > 0.35 && Math.abs(px) < 4.2) ||
+          (px > 4.3 && px < 10 && pz > 0.1 && pz < 5.1);
         const lx = -Math.sin(yaw);
         const lz = -Math.cos(yaw);
-        const back = fitBack(opts.camera.x, opts.camera.z, lx, lz, indoors ? 1.15 : 5.4);
-        camera.position.set(opts.camera.x - lx * back, opts.camera.y || 1.7, opts.camera.z - lz * back);
-        camera.rotation.order = "YXZ";
-        camera.rotation.set(pitch, yaw, 0);
+        const back = fitBack(px, pz, lx, lz, indoors ? 1.15 : 5.4);
+        const dist = back * Math.max(0.35, Math.cos(pitch));
+        camera.position.set(px - lx * dist, py - Math.sin(pitch) * back * 0.72, pz - lz * dist);
+        camera.lookAt(px, py, pz);
       } else {
         chaseInit = false;
         const key = mode === "drive" ? (opts.driveDir < 0 ? "driveDown" : "driveUp") : mode;
