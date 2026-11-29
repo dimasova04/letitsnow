@@ -505,7 +505,13 @@
         (v.tuneCost ? btn("tune", "", "Прокачать · " + rub(v.tuneCost), state.cash < v.tuneCost) : "") +
           (v.machineCost && nextMachine ? btn("machine", "", nextMachine.name + " · " + rub(v.machineCost), state.cash < v.machineCost) : "")
       );
-      html += row(v.lift.name, "Мест на склоне: " + v.lift.cap + (v.nextLift ? ". Дальше «" + v.nextLift.name + "»" : ""), v.liftCost ? btn("lift", "", "Улучшить · " + rub(v.liftCost), state.cash < v.liftCost) : "");
+      html += row(
+        v.lift.name,
+        v.liftReady
+          ? "Работает один подъёмник, мест " + v.lift.cap + (v.nextLift ? ". Дальше можно открыть «" + v.nextLift.name + "»" : "")
+          : "Пока один подъёмник, и он выключен. 100 ₽ из первой награды за склон его включат.",
+        v.liftReady && v.liftCost ? btn("lift", "", "Открыть · " + rub(v.liftCost), state.cash < v.liftCost) : ""
+      );
       if (v.nextResort) {
         const ready = R.canPrestige(state);
         html += row(
@@ -539,8 +545,10 @@
       els.spot.hidden = false;
       els.spot.innerHTML =
         "<h2>" + esc(v.lift.name) + "</h2>" +
-        "<p>Сейчас " + v.lift.cap + " мест. Пропуск стоит " + rub(v.passPrice) + ".</p>" +
-        (v.liftCost ? '<button type="button" class="primary" data-act="lift"' + (state.cash < v.liftCost ? " disabled" : "") + ">Улучшить до «" + esc(v.nextLift.name) + "» · " + rub(v.liftCost) + "</button>" : "<p>Подъёмник уже скоростной.</p>") +
+        (v.liftReady
+          ? "<p>Подъёмник работает. Мест " + v.lift.cap + ". Пропуск стоит " + rub(v.passPrice) + ".</p>" +
+            (v.liftCost ? '<button type="button" class="primary" data-act="lift"' + (state.cash < v.liftCost ? " disabled" : "") + ">Открыть «" + esc(v.nextLift.name) + "» · " + rub(v.liftCost) + "</button>" : "<p>Дальше открывать нечего.</p>")
+          : "<p>Пока это единственный подъёмник, и он стоит. Первые 100 ₽ с награды за склон его включат. Остальные откроются позже.</p>") +
         '<button type="button" data-act="close-spot">Отойти</button>';
     } else {
       els.spot.hidden = true;
@@ -882,10 +890,10 @@
       if (driving) {
         const stats = R.machineStats(state);
         let throttle = 0;
-        if (held.w || held.arrowup) throttle += 1;
-        if (held.s || held.arrowdown) throttle -= 0.55;
-        if (held.a || held.arrowleft) drivePose.yaw += dt * 1.35;
-        if (held.d || held.arrowright) drivePose.yaw -= dt * 1.35;
+        if (forwardHeld()) throttle += 1;
+        if (backHeld()) throttle -= 0.55;
+        if (leftHeld()) drivePose.yaw += dt * 1.35;
+        if (rightHeld()) drivePose.yaw -= dt * 1.35;
         const fx = -Math.sin(drivePose.yaw);
         const fz = -Math.cos(drivePose.yaw);
         const stepM = stats.speed * throttle * dt;
@@ -900,21 +908,23 @@
         const onRun = drivePose.x >= SLOPE_RECT.x0 && drivePose.x <= SLOPE_RECT.x1 && drivePose.z >= SLOPE_RECT.z0 && drivePose.z <= SLOPE_RECT.z1;
         if (bladeDown && onRun && moved > 0.04) stampStrip(moved);
       } else {
-        let mx = 0;
-        let mz = 0;
-        if (held.w || held.arrowup) mz -= 1;
-        if (held.s || held.arrowdown) mz += 1;
-        if (held.a || held.arrowleft) mx -= 1;
-        if (held.d || held.arrowright) mx += 1;
-        if (mx || mz) {
-          const len = Math.hypot(mx, mz) || 1;
+        let fwd = 0;
+        let strafe = 0;
+        if (forwardHeld()) fwd += 1;
+        if (backHeld()) fwd -= 1;
+        if (rightHeld()) strafe += 1;
+        if (leftHeld()) strafe -= 1;
+        if (fwd || strafe) {
+          const len = Math.hypot(fwd, strafe) || 1;
+          // Same look as the camera: yaw is rotation.y, order YXZ.
+          // W follows (-sin yaw, -cos yaw). D is to the right.
           const fx = -Math.sin(cam.yaw);
           const fz = -Math.cos(cam.yaw);
           const rx = Math.cos(cam.yaw);
           const rz = -Math.sin(cam.yaw);
           const dist = WALK * dt;
-          const nx = cam.x + (fx * (-mz) + rx * mx) / len * dist;
-          const nz = cam.z + (fz * (-mz) + rz * mx) / len * dist;
+          const nx = cam.x + (fx * fwd + rx * strafe) / len * dist;
+          const nz = cam.z + (fz * fwd + rz * strafe) / len * dist;
           if (walkable(nx, nz)) { cam.x = nx; cam.z = nz; }
           else if (walkable(nx, cam.z)) cam.x = nx;
           else if (walkable(cam.x, nz)) cam.z = nz;
@@ -935,7 +945,7 @@
       take(events);
       if (introOn() && !state.intro.groomed && R.groomPct(state) >= 99) {
         state.intro.groomed = true;
-        state.intro.msg = "Склон готов. Купите первые лыжи в магазин. Цену ставит касса.";
+        state.intro.msg = "Склон готов. В кассе 1000 ₽, из них 100 ₽ включили подъёмник. Купите первые лыжи. Цену ставит касса.";
         say("Склон прикатан");
       }
       if (auto && state.phase === "open") {
@@ -1052,31 +1062,45 @@
     }
   });
 
+  function moveCode(code) {
+    return code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD" ||
+      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight";
+  }
+  function forwardHeld() { return !!(held.KeyW || held.ArrowUp || held.w); }
+  function backHeld() { return !!(held.KeyS || held.ArrowDown || held.s); }
+  function leftHeld() { return !!(held.KeyA || held.ArrowLeft || held.a); }
+  function rightHeld() { return !!(held.KeyD || held.ArrowRight || held.d); }
+
   window.addEventListener("keydown", function (e) {
-    const key = e.key.toLowerCase();
+    const key = (e.key || "").toLowerCase();
+    const code = e.code || "";
     if (key === "tab") {
       e.preventDefault();
       openTablet(!tabletOpen);
       return;
     }
     if (key === "escape") { openTablet(false); spot = null; hudSig = ""; paintSpot(); return; }
-    if (key === "w" || key === "a" || key === "s" || key === "d" || key === "arrowup" || key === "arrowdown" || key === "arrowleft" || key === "arrowright") {
-      held[key] = true;
+    if (moveCode(code)) {
+      held[code] = true;
       e.preventDefault();
     }
     if (e.repeat) return;
-    if (key === "f" || key === "b") act("blade");
-    if (key === "g") act("drive");
-    if (key === "e") {
+    if (code === "KeyF" || code === "KeyB" || key === "f" || key === "b") act("blade");
+    if (code === "KeyG" || key === "g") act("drive");
+    if (code === "KeyE" || key === "e") {
       if (driving || nearMachine()) act("sit");
       else if (atCounter() && state.queue[0]) act("serve");
       else { spot = spot === "lift" ? null : "lift"; hudSig = ""; paintSpot(); }
     }
-    if (key === " " && atCounter()) { e.preventDefault(); act("serve"); }
+    if ((code === "Space" || key === " ") && atCounter()) { e.preventDefault(); act("serve"); }
   });
 
   window.addEventListener("keyup", function (e) {
-    held[e.key.toLowerCase()] = false;
+    if (e.code) held[e.code] = false;
+    if (e.key) held[e.key.toLowerCase()] = false;
+  });
+  window.addEventListener("blur", function () {
+    Object.keys(held).forEach(function (k) { held[k] = false; });
   });
 
   window.addEventListener("resize", fit);

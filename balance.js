@@ -47,6 +47,9 @@
     { name: "Гондола", cap: 28, cost: 84000 },
     { name: "Скоростной", cap: 42, cost: 320000 },
   ];
+  // First time the slope hits 99%. 100 of this turns on the one starting lift.
+  const GROOM_REWARD = 1000;
+  const LIFT_REPAIR = 100;
 
   const SHOPS = [
     { name: "Окошко", bonus: 1 },
@@ -163,6 +166,7 @@
     return Math.round(420 * Math.pow(1.55, machineTune(state)) * Math.pow(1.8, machineIndex(state)) * costScale(state));
   }
   function liftCap(state) {
+    if (!state.liftReady) return 0;
     return LIFTS[state.lift].cap;
   }
   function slopeMeters(state) {
@@ -245,6 +249,8 @@
       dayLeft: DAY_OPEN,
       shop: 0,
       lift: 0,
+      liftReady: false,
+      groomReward: false,
       machine: 0,
       machineUp: 0,
       pairs: { ski1: 1, ski2: 0, ski3: 0, board1: 0, board2: 0, board3: 0 },
@@ -406,6 +412,9 @@
     if (state.machine == null || state.machine < 0) state.machine = 0;
     if (state.machine > MACHINE.length - 1) state.machine = MACHINE.length - 1;
     if (state.machineUp == null) state.machineUp = 0;
+    // Saves from before the repair flag already had a working lift.
+    if (state.liftReady == null) state.liftReady = true;
+    if (state.groomReward == null) state.groomReward = true;
     if (!Array.isArray(state.rack)) {
       state.rack = [];
       let c = 0;
@@ -477,6 +486,7 @@
       return "";
     }
     if (guest.kind === "pass") {
+      if (!state.liftReady) return "Подъёмник не работает";
       if (state.passes.length >= liftCap(state)) return "Мест на подъёмнике нет";
       return "";
     }
@@ -587,6 +597,20 @@
     events.push({ type: "open", text: "Склон готов. Касса открыта." });
   }
 
+  // Once per save: 1000 ₽ when the slope first reaches 99%. 100 ₽ of that
+  // turns on the single starting lift. Later lifts stay closed until bought.
+  function payFirstGroom(state, events) {
+    if (state.groomReward) return;
+    state.groomReward = true;
+    state.cash += GROOM_REWARD;
+    events.push(upgradeEvent("Склон готов. В кассе 1000 ₽."));
+    if (!state.liftReady) {
+      state.cash -= LIFT_REPAIR;
+      state.liftReady = true;
+      events.push(upgradeEvent("100 ₽ — подъёмник «" + LIFTS[0].name + "» включился."));
+    }
+  }
+
   function tick(state, dt, opts) {
     opts = opts || {};
     const rng = opts.rng || Math.random;
@@ -629,6 +653,7 @@
         if (spatialLeft < state.metersLeft) state.metersLeft = spatialLeft;
       }
       if (state.metersLeft <= slopeMeters(state) * 0.01) {
+        payFirstGroom(state, events);
         if (opts.holdClosed) state.metersLeft = 0;
         else openCounter(state, events);
       }
@@ -741,6 +766,10 @@
 
   function buyLift(state) {
     const events = [];
+    if (!state.liftReady) {
+      events.push({ type: "nope", text: "Сначала включить первый подъёмник" });
+      return events;
+    }
     if (state.lift >= LIFTS.length - 1) {
       events.push({ type: "nope", text: "Подъёмник уже скоростной" });
       return events;
@@ -752,7 +781,7 @@
     }
     state.cash -= cost;
     state.lift += 1;
-    events.push(upgradeEvent(LIFTS[state.lift].name + " работает"));
+    events.push(upgradeEvent(LIFTS[state.lift].name + " открыт"));
     return events;
   }
 
@@ -874,6 +903,8 @@
       rescues: state.rescues,
       ach: state.ach,
       nextId: state.nextId,
+      liftReady: state.liftReady,
+      groomReward: state.groomReward,
     };
     const blank = freshState();
     Object.keys(blank).forEach(function (k) { state[k] = blank[k]; });
@@ -883,6 +914,8 @@
     state.rescues = keep.rescues;
     state.ach = keep.ach;
     state.nextId = keep.nextId;
+    state.liftReady = !!keep.liftReady;
+    state.groomReward = !!keep.groomReward;
     state.resort = next;
     state.shop = next >= 1 ? 1 : 0;
     state.day = 1;
@@ -932,7 +965,7 @@
       if (extra <= 0.02) return;
       consider(cost / extra, { type: "pair", id: g.id }, cost);
     });
-    if (state.lift < LIFTS.length - 1) {
+    if (state.liftReady && state.lift < LIFTS.length - 1) {
       const cost = nextLiftCost(state);
       const extra = earnRate(state, state.lift + 1) - earnRate(state, state.lift);
       if (extra > 0.05) consider(cost / extra, { type: "lift" }, cost);
@@ -1082,7 +1115,9 @@
       shopCost: nextShopCost(state),
       lift: LIFTS[state.lift],
       liftLevel: state.lift,
-      liftCost: nextLiftCost(state),
+      liftReady: !!state.liftReady,
+      liftRepair: LIFT_REPAIR,
+      liftCost: state.liftReady ? nextLiftCost(state) : 0,
       nextLift: state.lift < LIFTS.length - 1 ? LIFTS[state.lift + 1] : null,
       machine: MACHINE[stats.level],
       machineLevel: stats.level,
@@ -1181,8 +1216,30 @@
     assert(Math.abs(tunedStats.speed - 7.5) < 1e-6 && Math.abs(tunedStats.width - 1.2) < 1e-6, "machine0 reaches the top of its table");
     assert(tunedStats.speed > nextStats.speed && tunedStats.width < nextStats.width, "a tuned old machine is faster and narrower");
     const painted = freshState();
+    assert(!painted.liftReady && painted.lift === 0, "the resort starts with one lift, and it is off");
+    assert(liftCap(painted) === 0, "a stopped lift has no seats");
     tick(painted, 0.05, { covered: 0.995, drive: false });
     assert(painted.phase === "open", "99% opens the counter");
+    assert(painted.groomReward && painted.liftReady, "the first 99% turns the first lift on");
+    assert(painted.cash === GROOM_REWARD - LIFT_REPAIR, "1000 comes in and 100 repairs the lift");
+    assert(painted.lift === 0, "repair turns on the starting lift and does not open the next one");
+    const afterReward = painted.cash;
+    painted.phase = "groom";
+    painted.metersLeft = slopeMeters(painted);
+    tick(painted, 0.05, { covered: 1, drive: false });
+    assert(painted.cash === afterReward, "the groom reward is only the first time");
+    const heldClosed = freshState();
+    tick(heldClosed, 0.05, { covered: 0.995, holdClosed: true });
+    assert(heldClosed.phase === "groom" && heldClosed.cash === GROOM_REWARD - LIFT_REPAIR && heldClosed.liftReady, "intro still pays and turns the lift on");
+    const broken = freshState();
+    broken.phase = "open";
+    broken.dayLeft = 40;
+    forceCustomer(broken, { kind: "pass" });
+    const noPass = serve(broken);
+    assert(noPass.some(function (e) { return e.type === "refuse"; }), "a stopped lift sells no pass");
+    assert(broken.cash === 0 && broken.passes.length === 0, "a stopped lift pays nothing");
+    const opened = buyLift(freshState());
+    assert(opened.some(function (e) { return e.type === "nope"; }), "later lifts stay closed until the first one is on");
     const rich = freshState();
     rich.earnedHere = 999999;
     assert(!canPrestige(rich), "money alone does not move you");
@@ -1250,6 +1307,8 @@
     GEAR: GEAR,
     GEAR_LIST: GEAR_LIST,
     LIFTS: LIFTS,
+    GROOM_REWARD: GROOM_REWARD,
+    LIFT_REPAIR: LIFT_REPAIR,
     SHOPS: SHOPS,
     MACHINE: MACHINE,
     MACHINE_NEXT: MACHINE_NEXT,
