@@ -1527,24 +1527,40 @@
         for (let z = g.z0; z <= g.z1; z += 0.4) {
           if (snowY(cx, z) >= 0.45) zDown = z;
         }
-        const w = g.x1 - g.x0;
-        const d = Math.max(0.4, zDown - g.z0);
-        const geo = new THREE.PlaneGeometry(w, d, 2, Math.max(8, Math.ceil(d / 1.6)));
-        geo.rotateX(-Math.PI / 2);
-        const midZ = (g.z0 + zDown) / 2;
-        const pos = geo.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-          const wx = cx + pos.getX(i);
-          const wz = midZ + pos.getZ(i);
-          pos.setY(i, snowY(wx, wz) + 0.04);
+        // Пунктир: отдельные штрихи вдоль полосы (дизайн-документ от
+        // 2026-11-29). Вершины сразу в мировых координатах, штрих выше
+        // серого покрова (+0.05) и белых полос (+0.08) — без мерцания.
+        const DASH = 2.2, GAP = 1.6, COLS = 4, ROWS = 3, LIFT = 0.10;
+        const verts = [], idx = [];
+        function addDash(x0, x1, z0, z1) {
+          const base = verts.length / 3;
+          for (let j = 0; j <= ROWS; j++) {
+            const z = z0 + (z1 - z0) * (j / ROWS);
+            for (let i = 0; i <= COLS; i++) {
+              const x = x0 + (x1 - x0) * (i / COLS);
+              verts.push(x, snowY(x, z) + LIFT, z);
+            }
+          }
+          for (let j = 0; j < ROWS; j++) {
+            for (let i = 0; i < COLS; i++) {
+              const a = base + j * (COLS + 1) + i, b = a + 1;
+              const c = a + COLS + 1, d = c + 1;
+              idx.push(a, c, b, b, c, d);
+            }
+          }
         }
+        for (let z = g.z0; z + DASH <= zDown + 0.001; z += DASH + GAP) {
+          addDash(g.x0, g.x1, z, Math.min(z + DASH, zDown));
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+        geo.setIndex(idx);
         geo.computeVertexNormals();
         guideMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
           color: 0xf2c14e, roughness: 1, transparent: true, opacity: 0.62,
           depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
         }));
         guideMesh.renderOrder = 1;
-        guideMesh.position.set(cx, 0, midZ);
         scene.add(guideMesh);
       }
       guideMesh.visible = true;
