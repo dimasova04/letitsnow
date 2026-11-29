@@ -52,7 +52,8 @@
     sun.shadow.camera.top = 12;
     sun.shadow.camera.bottom = -12;
     scene.add(sun);
-    scene.add(new THREE.HemisphereLight(0xd7eeff, 0xc4a574, 1.15));
+    const hemi = new THREE.HemisphereLight(0xd7eeff, 0xc4a574, 1.15);
+    scene.add(hemi);
 
     const lampA = new THREE.PointLight(0xffb15a, 46, 9, 2);
     lampA.position.set(-1.4, 2.55, 3.2);
@@ -60,6 +61,30 @@
     const lampB = new THREE.PointLight(0xffc98a, 36, 8, 2);
     lampB.position.set(1.8, 2.5, 2.2);
     scene.add(lampB);
+
+    // Day cycle: mechanics sends opts.dayT (0..1 of the open day, see
+    // SYNC.md); groom phase is dawn. Sun, lamps, sky and fog follow it.
+    const skyDay = 0x8ecaf0, skyLow = 0xf6b37a;
+    const fogDay = 0xc5e4f6, fogLow = 0xf0c39a;
+    const sunNoon = 0xfff6e4, sunWarm = 0xffb37a;
+    const colA = new THREE.Color(), colB = new THREE.Color();
+
+    function applyDay(opts) {
+      const t = opts.phase === "groom"
+        ? 0
+        : (typeof opts.dayT === "number" ? Math.max(0, Math.min(1, opts.dayT)) : 0.3);
+      const up = Math.sin(Math.PI * (0.06 + 0.88 * t)); // sun height 0..1..0
+      const a = 0.28 + (Math.PI - 0.56) * t;
+      sun.position.set(Math.cos(a) * 22, 1.5 + up * 14, -9);
+      sun.intensity = 0.9 + 2.4 * up;
+      sun.color.copy(colA.set(sunNoon).lerp(colB.set(sunWarm), 1 - up));
+      hemi.intensity = 0.5 + 0.75 * up;
+      const glow = t < 0.7 ? 0 : (t - 0.7) / 0.3; // lamps fade in near dusk
+      lampA.intensity = 46 * (0.2 + glow);
+      lampB.intensity = 36 * (0.2 + glow);
+      scene.background.copy(colA.set(skyDay).lerp(colB.set(skyLow), 1 - up));
+      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up));
+    }
 
     addBox(0, -0.05, -18, 80, 0.1, 70, snowMat, false);
     addBox(0, 0.02, 3.1, 7.2, 0.06, 6.2, floorMat, true);
@@ -95,6 +120,7 @@
     bulb(1.8, 2.4, 2.2);
 
     skiRack(-3.15, 1.15, 2.4);
+    boardStand(3.15, 4.55);
     helmetShelves(3.2, 2.15);
     benchPerson(-2.15, 2.55);
     rackPerson(-2.55, 1.55);
@@ -130,6 +156,13 @@
     sled.rotation.y = 0.5;
     scene.add(sled);
 
+    // Современный ратрак: replaces the old sled after the machine upgrade.
+    const groomer = groomerMachine();
+    groomer.position.set(-5.4, 0, -1.1);
+    groomer.rotation.y = 0.5;
+    groomer.visible = false;
+    scene.add(groomer);
+
     const shopHit = addBox(0, 1.6, -0.2, 7.6, 3.2, 0.2, mat(0x6b4032), false);
     shopHit.userData.kind = "shop";
     shopHit.material.transparent = true;
@@ -139,8 +172,71 @@
     const injuredRoot = new THREE.Group();
     scene.add(injuredRoot);
 
+    // Slope riders mirror opts.rentals: one figure per issued pair, colored
+    // and skinned by pair id (ski1..3 / board1..3). See SYNC.md.
+    const ridersRoot = new THREE.Group();
+    scene.add(ridersRoot);
+
+    function makeRider(id, colorHex) {
+      const g = new THREE.Group();
+      g.add(makePerson(0x3557a0, false));
+      const c = colorHex == null ? 0x2f6fad : colorHex;
+      if (/^board/.test(id || "")) {
+        const b = makeSki(id, c);
+        b.rotation.x = Math.PI / 2;
+        b.position.set(0, 0.045, 0.05);
+        g.add(b);
+      } else {
+        for (let s = -1; s <= 1; s += 2) {
+          const ski = makeSki(id, c);
+          ski.rotation.x = Math.PI / 2;
+          ski.position.set(s * 0.09, 0.045, 0.05);
+          g.add(ski);
+        }
+      }
+      return g;
+    }
+
+    function syncRiders(list) {
+      while (ridersRoot.children.length > list.length) {
+        ridersRoot.remove(ridersRoot.children[ridersRoot.children.length - 1]);
+      }
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i] || {};
+        const key = (r.id || "ski1") + "|" + (r.color == null ? "" : r.color);
+        let fig = ridersRoot.children[i];
+        if (!fig || fig.userData.key !== key) {
+          if (fig) ridersRoot.remove(fig);
+          fig = makeRider(r.id, r.color);
+          fig.userData.key = key;
+          fig.userData.seed = i * 1.7;
+          ridersRoot.add(fig);
+        }
+        fig.position.set(
+          typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3,
+          0,
+          typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4
+        );
+        fig.rotation.y = typeof r.yaw === "number" ? r.yaw : 0;
+        fig.rotation.z = Math.sin(clock.t * 2.2 + fig.userData.seed) * 0.035;
+      }
+    }
+
     const flakes = snowPoints();
     scene.add(flakes);
+
+    // Drifting clouds and ambient skiers on the slope.
+    const clouds = cloudBank();
+    scene.add(clouds);
+    const skiers = [];
+    for (let i = 0; i < 3; i++) {
+      const sk = slopeSkier([0x2f6fad, 0xc4374a, 0x3d6b4f][i]);
+      sk.userData.p = i / 3;
+      sk.userData.speed = 0.055 + i * 0.012;
+      sk.userData.lane = -4.5 + i * 2.6;
+      skiers.push(sk);
+      scene.add(sk);
+    }
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -156,11 +252,20 @@
     function frame(opts) {
       clock.t += 0.016;
       const mode = opts.mode || "counter";
-      const key = mode === "drive" ? (opts.driveDir < 0 ? "driveDown" : "driveUp") : mode;
-      const cam = cams[key] || cams.counter;
-      camera.position.set(cam.p[0], cam.p[1], cam.p[2]);
-      look.set(cam.t[0], cam.t[1], cam.t[2]);
-      camera.lookAt(look);
+      if (opts.camera && typeof opts.camera.x === "number") {
+        // FPS pose from mechanics (yaw around Y, pitch around X, YXZ order).
+        camera.position.set(opts.camera.x, opts.camera.y, opts.camera.z);
+        camera.rotation.order = "YXZ";
+        camera.rotation.set(opts.camera.pitch || 0, opts.camera.yaw || 0, 0);
+      } else {
+        const key = mode === "drive" ? (opts.driveDir < 0 ? "driveDown" : "driveUp") : mode;
+        const cam = cams[key] || cams.counter;
+        camera.position.set(cam.p[0], cam.p[1], cam.p[2]);
+        look.set(cam.t[0], cam.t[1], cam.t[2]);
+        camera.lookAt(look);
+      }
+      applyDay(opts);
+      syncRiders(opts.rentals || []);
       guest.visible = opts.phase === "open" && opts.queue > 0;
       const label = (opts.name || "Прокат").trim() || "Прокат";
       if (label !== clock.name) {
@@ -169,9 +274,9 @@
         sign.material.map.colorSpace = THREE.SRGBColorSpace;
         sign.material.needsUpdate = true;
       }
-      sled.traverse(function (o) {
-        if (o.userData.body) o.material.color.set(opts.machine ? 0xd5e4ef : 0xd4652a);
-      });
+      // Old sled before the upgrade, modern groomer after.
+      sled.visible = !opts.machine;
+      groomer.visible = !!opts.machine;
       syncInjured(opts.injuries || []);
       const pos = flakes.geometry.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -180,6 +285,25 @@
         pos.setY(i, y);
       }
       pos.needsUpdate = true;
+      // Clouds drift slowly across the ridge.
+      clouds.children.forEach(function (c, i) {
+        c.position.x += 0.006 + i * 0.002;
+        if (c.position.x > 34) c.position.x = -34;
+      });
+      // Ambient skiers ride down while the counter is open.
+      skiers.forEach(function (sk) {
+        sk.visible = opts.phase === "open";
+        if (!sk.visible) return;
+        sk.userData.p += sk.userData.speed * 0.016;
+        if (sk.userData.p >= 1) sk.userData.p = 0;
+        const p = sk.userData.p;
+        sk.position.set(
+          sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 1.4,
+          0,
+          -34 + p * 27
+        );
+        sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
+      });
       renderer.render(scene, camera);
     }
 
@@ -229,20 +353,81 @@
       addBox(x, y + 0.12, z, 0.02, 0.18, 0.02, mat(0x2a211c), false);
     }
 
+    // One ski mesh family, three skins by tier. Color is a material
+    // parameter so mechanics can recolor any issued pair (see SYNC.md).
+    const SKI_SKINS = {
+      ski1: { length: 1.2, width: 0.09, stripe: true, edges: false, rough: 0.42 },  // учебные: широкие, яркие
+      ski2: { length: 1.38, width: 0.075, stripe: true, edges: true, rough: 0.32 }, // трассовые
+      ski3: { length: 1.52, width: 0.062, stripe: false, edges: true, rough: 0.22 }, // спортивные: узкие, гоночные
+      board1: { length: 0.95, width: 0.24, stripe: false, edges: false, rough: 0.45, board: true }, // доска-учебная
+      board2: { length: 1.05, width: 0.26, stripe: true, edges: false, rough: 0.35, board: true },  // доска-трасса
+      board3: { length: 1.12, width: 0.27, stripe: false, edges: true, rough: 0.25, board: true },  // доска-спорт
+    };
+
+    function makeSki(skinId, colorHex) {
+      const skin = SKI_SKINS[skinId] || SKI_SKINS.ski1;
+      const g = new THREE.Group();
+      const L = skin.length;
+      const W = skin.width;
+      const top = mat(colorHex, { roughness: skin.rough });
+      // Plank stands upright in the rack; length runs along Y.
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(W, L, 0.016), top);
+      plank.castShadow = true;
+      g.add(plank);
+      // Upturned tip (skis only; snowboard stays blunt).
+      if (!skin.board) {
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(W, 0.09, 0.014), top);
+        tip.position.set(0, L / 2 + 0.035, 0.03);
+        tip.rotation.x = -0.5;
+        tip.castShadow = true;
+        g.add(tip);
+      }
+      // Binding block.
+      const binding = new THREE.Mesh(
+        new THREE.BoxGeometry(W * 0.7, 0.14, 0.03),
+        mat(0x22262c, { roughness: 0.5, metalness: 0.25 })
+      );
+      binding.position.set(0, skin.board ? 0 : -L * 0.08, 0.02);
+      g.add(binding);
+      if (skin.stripe) {
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(W * 0.28, L * 0.94, 0.004),
+          mat(0xf4f0e6, { roughness: 0.3 })
+        );
+        stripe.position.z = 0.01;
+        g.add(stripe);
+      }
+      if (skin.edges) {
+        [-1, 1].forEach(function (s) {
+          const edge = new THREE.Mesh(
+            new THREE.BoxGeometry(0.005, L * 0.98, 0.018),
+            mat(0xb8c2cc, { roughness: 0.25, metalness: 0.8 })
+          );
+          edge.position.x = s * (W / 2);
+          g.add(edge);
+        });
+      }
+      return g;
+    }
+
     function skiRack(x, y, z) {
       addBox(x, 0.15, z, 0.5, 0.08, 1.4, mat(0x4a2c1c), true);
       addBox(x, 1.15, z, 0.08, 1.7, 0.08, mat(0x3a241c), true);
-      const colors = [0x2f6fad, 0xc4374a, 0xf4f0e6, 0x1f4d6e, 0xe23e57, 0x234e8a];
-      for (let i = 0; i < colors.length; i++) {
-        const ski = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, 1.35, 0.08),
-          mat(colors[i], { roughness: 0.35 })
-        );
+      // Rack stock mirrors the tiers from balance.js GEAR_LIST.
+      const stock = [
+        { id: "ski1", color: 0x2f6fad },
+        { id: "ski1", color: 0xc4374a },
+        { id: "ski2", color: 0xf4f0e6 },
+        { id: "ski2", color: 0x1f4d6e },
+        { id: "ski3", color: 0xe23e57 },
+        { id: "ski3", color: 0x234e8a },
+      ];
+      stock.forEach(function (s, i) {
+        const ski = makeSki(s.id, s.color);
         ski.position.set(x + 0.12, 1.15, z - 0.55 + i * 0.2);
         ski.rotation.z = -0.08;
-        ski.castShadow = true;
         scene.add(ski);
-      }
+      });
     }
 
     function helmetShelves(x, z) {
@@ -317,6 +502,10 @@
       mesh.position.set(x, h * 0.35, z);
       mesh.receiveShadow = true;
       scene.add(mesh);
+      // Snow cap.
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.42, h * 0.42, 7), snowMat);
+      cap.position.set(x, h * 0.35 + h * 0.3, z);
+      scene.add(cap);
     }
 
     function pine(x, z, s) {
@@ -350,17 +539,102 @@
     function snowmobile() {
       const g = new THREE.Group();
       g.userData.kind = "machine";
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.38, 0.62), mat(0xd4652a, { roughness: 0.45 }));
+      const orange = mat(0xd4652a, { roughness: 0.45 });
+      const darkOrange = mat(0x8a3a16, { roughness: 0.5 });
+      const dark = mat(0x22262c, { roughness: 0.5, metalness: 0.3 });
+      // Hull and hood.
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.38, 0.62), orange);
       body.position.y = 0.48;
       body.userData.body = true;
       body.castShadow = true;
-      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.28, 0.55), mat(0x8a3a16, { roughness: 0.5 }));
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.28, 0.55), darkOrange);
       hood.position.set(-0.35, 0.72, 0);
-      const skiL = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.04, 0.1), mat(0x22262c, { metalness: 0.3 }));
-      skiL.position.set(-0.1, 0.12, 0.28);
+      hood.castShadow = true;
+      // Seat with back.
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.12, 0.42), dark);
+      seat.position.set(0.35, 0.72, 0);
+      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.42), dark);
+      seatBack.position.set(0.68, 0.82, 0);
+      // Handlebar.
+      const barPost = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.05), dark);
+      barPost.position.set(-0.28, 0.98, 0);
+      barPost.rotation.z = 0.25;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.52), dark);
+      bar.position.set(-0.33, 1.14, 0);
+      // Windshield.
+      const shield = new THREE.Mesh(
+        new THREE.BoxGeometry(0.03, 0.26, 0.44),
+        new THREE.MeshStandardMaterial({ color: 0xbfe0f2, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.55 })
+      );
+      shield.position.set(-0.52, 0.92, 0);
+      shield.rotation.z = 0.35;
+      // Headlight.
+      const light = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.1, 0.2),
+        new THREE.MeshStandardMaterial({ color: 0xffe0a8, emissive: 0xffc36a, emissiveIntensity: 1.2, roughness: 0.3 })
+      );
+      light.position.set(-0.72, 0.66, 0);
+      // Rear track.
+      const track = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.22, 0.4), dark);
+      track.position.set(0.3, 0.16, 0);
+      track.castShadow = true;
+      // Front skis with upturned tips.
+      const skiL = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.04, 0.1), dark);
+      skiL.position.set(-0.55, 0.1, 0.3);
+      const tipL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.035, 0.1), dark);
+      tipL.position.set(-1.2, 0.16, 0.3);
+      tipL.rotation.z = 0.45;
       const skiR = skiL.clone();
-      skiR.position.z = -0.28;
-      g.add(body, hood, skiL, skiR);
+      skiR.position.z = -0.3;
+      const tipR = tipL.clone();
+      tipR.position.z = -0.3;
+      g.add(body, hood, seat, seatBack, barPost, bar, shield, light, track, skiL, tipL, skiR, tipR);
+      g.traverse(function (o) {
+        if (o.isMesh) o.userData.kind = "machine";
+      });
+      return g;
+    }
+
+    // Современный ратрак: wide cab, tracks, front blade.
+    function groomerMachine() {
+      const g = new THREE.Group();
+      g.userData.kind = "machine";
+      const paint = mat(0xd5e4ef, { roughness: 0.35, metalness: 0.15 });
+      const dark = mat(0x2a3138, { roughness: 0.5, metalness: 0.3 });
+      const glass = new THREE.MeshStandardMaterial({ color: 0x9fd4ee, roughness: 0.08, metalness: 0.2 });
+      // Chassis.
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.5, 1.4), paint);
+      base.position.y = 0.55;
+      base.castShadow = true;
+      // Cab with windows.
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 1.2), paint);
+      cab.position.set(0.45, 1.2, 0);
+      cab.castShadow = true;
+      const winF = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 1.0), glass);
+      winF.position.set(-0.16, 1.25, 0);
+      const winS = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.06), glass);
+      winS.position.set(0.45, 1.25, 0.58);
+      const winS2 = winS.clone();
+      winS2.position.z = -0.58;
+      // Roof beacon.
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.08, 0.14, 10),
+        new THREE.MeshStandardMaterial({ color: 0xffb15a, emissive: 0xff9a2a, emissiveIntensity: 1.6, roughness: 0.3 })
+      );
+      beacon.position.set(0.45, 1.68, 0);
+      // Tracks.
+      [-1, 1].forEach(function (s) {
+        const track = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.4, 0.42), dark);
+        track.position.set(0, 0.28, s * 0.52);
+        track.castShadow = true;
+        g.add(track);
+      });
+      // Front blade.
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 1.9), mat(0xc4374a, { roughness: 0.4, metalness: 0.3 }));
+      blade.position.set(-1.45, 0.4, 0);
+      blade.rotation.z = -0.35;
+      blade.castShadow = true;
+      g.add(base, cab, winF, winS, winS2, beacon, blade);
       g.traverse(function (o) {
         if (o.isMesh) o.userData.kind = "machine";
       });
@@ -382,6 +656,93 @@
         new THREE.PointsMaterial({ color: 0xffffff, size: 0.045, transparent: true, opacity: 0.85, depthWrite: false })
       );
       return pts;
+    }
+
+    function cloudBank() {
+      const g = new THREE.Group();
+      const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.85 });
+      const spots = [
+        [-14, 9.5, -34, 3.2],
+        [4, 10.5, -42, 4.1],
+        [18, 8.8, -30, 2.6],
+        [-4, 11, -48, 4.8],
+      ];
+      spots.forEach(function (s) {
+        const puff = new THREE.Group();
+        for (let i = 0; i < 3; i++) {
+          const b = new THREE.Mesh(new THREE.SphereGeometry(s[3] * (0.55 + i * 0.2), 12, 8), cloudMat);
+          b.scale.y = 0.38;
+          b.position.set(i * s[3] * 0.55 - s[3] * 0.5, (i % 2) * 0.3, 0);
+          puff.add(b);
+        }
+        puff.position.set(s[0], s[1], s[2]);
+        g.add(puff);
+      });
+      return g;
+    }
+
+    // A guest riding the slope: person + a colored pair on the feet.
+    function slopeSkier(colorHex) {
+      const g = new THREE.Group();
+      const person = makePerson(colorHex, false);
+      person.rotation.x = 0.12;
+      g.add(person);
+      [-1, 1].forEach(function (s) {
+        const plank = new THREE.Mesh(
+          new THREE.BoxGeometry(0.07, 0.02, 1.15),
+          mat(colorHex, { roughness: 0.32 })
+        );
+        plank.position.set(s * 0.1, 0.04, 0.12);
+        plank.castShadow = true;
+        g.add(plank);
+      });
+      return g;
+    }
+
+    // Snowboard: one wide deck, both ends upturned, two bindings.
+    function makeBoard(skinId, colorHex) {
+      const skin = SKI_SKINS["ski" + String(skinId).slice(-1)] || SKI_SKINS.ski1;
+      const g = new THREE.Group();
+      const L = skin.length * 0.92;
+      const W = skin.width * 2.6;
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(W, L, 0.018),
+        mat(colorHex, { roughness: skin.rough + 0.1 })
+      );
+      deck.castShadow = true;
+      g.add(deck);
+      [-1, 1].forEach(function (s) {
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(W, 0.08, 0.016), deck.material);
+        tip.position.set(0, s * (L / 2 + 0.03), 0.028);
+        tip.rotation.x = s * 0.5;
+        g.add(tip);
+      });
+      [-0.22, 0.22].forEach(function (off) {
+        const binding = new THREE.Mesh(
+          new THREE.BoxGeometry(W * 0.8, 0.12, 0.035),
+          mat(0x22262c, { roughness: 0.5 })
+        );
+        binding.position.set(0, off * L, 0.025);
+        binding.rotation.z = 0.5;
+        g.add(binding);
+      });
+      return g;
+    }
+
+    function boardStand(x, z) {
+      addBox(x, 0.1, z, 0.6, 0.06, 0.24, mat(0x4a2c1c), true);
+      const stock = [
+        { id: "board1", color: 0xe07a2f },
+        { id: "board2", color: 0x1d3557 },
+        { id: "board3", color: 0x22262c },
+      ];
+      stock.forEach(function (s, i) {
+        const b = makeBoard(s.id, s.color);
+        b.position.set(x - 0.18 + i * 0.18, 0.78, z);
+        b.rotation.x = -0.12;
+        b.rotation.z = 0.06 - i * 0.05;
+        scene.add(b);
+      });
     }
 
     function syncInjured(list) {
