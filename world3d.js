@@ -806,6 +806,38 @@
     });
     // Сосны у крыльца не ставим: они перекрывали выход на гору.
 
+    // Shop shell in world space (shop.glb at (0,0,3)): walls x=±4, front z=0, back z=6.
+    // Rest room footprint sits to the right. A player outside must not swing the camera in.
+    const SHOP_BOX = { x0: -4.05, x1: 4.05, z0: 0.06, z1: 6.02 };
+    const REST_BOX = { x0: 4.42, x1: 9.98, z0: 0.22, z1: 4.72 };
+    function inBox(x, z, b) {
+      return x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1;
+    }
+    function cameraHitsWall(x, z, px, pz) {
+      if (!inBox(px, pz, SHOP_BOX) && inBox(x, z, SHOP_BOX)) return true;
+      if (!inBox(px, pz, REST_BOX) && inBox(x, z, REST_BOX)) return true;
+      return false;
+    }
+    function fitBack(px, pz, lx, lz, maxBack) {
+      function clear(dist) {
+        const steps = 8;
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          if (cameraHitsWall(px - lx * dist * t, pz - lz * dist * t, px, pz)) return false;
+        }
+        return true;
+      }
+      if (clear(maxBack)) return maxBack;
+      let lo = 0;
+      let hi = maxBack;
+      for (let n = 0; n < 10; n++) {
+        const mid = (lo + hi) / 2;
+        if (clear(mid)) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    }
+
     function frame(opts) {
       clock.t += 0.016;
       const mode = opts.mode || "counter";
@@ -830,9 +862,9 @@
         const pitch = opts.camera.pitch || 0;
         const indoors = (opts.camera.z > 0.35 && Math.abs(opts.camera.x) < 4.2) ||
           (opts.camera.x > 4.3 && opts.camera.x < 10 && opts.camera.z > 0.1 && opts.camera.z < 5.1);
-        const back = indoors ? 1.15 : 5.4;
         const lx = -Math.sin(yaw);
         const lz = -Math.cos(yaw);
+        const back = fitBack(opts.camera.x, opts.camera.z, lx, lz, indoors ? 1.15 : 5.4);
         camera.position.set(opts.camera.x - lx * back, opts.camera.y || 1.7, opts.camera.z - lz * back);
         camera.rotation.order = "YXZ";
         camera.rotation.set(pitch, yaw, 0);
@@ -861,6 +893,7 @@
       }
       syncRiders(opts.rentals || []);
       syncStrips(Array.isArray(opts.strips) ? opts.strips : []);
+      syncGuide(opts.phase === "groom" ? opts.guide : null);
       guest.visible = opts.phase === "open" && opts.queue > 0;
       const label = (opts.name || "Прокат").trim() || "Прокат";
       if (label !== clock.name) {
@@ -1376,6 +1409,46 @@
       return Math.max(0, base - 0.35);
     }
 
+    function layStrip(mesh, s) {
+      const w = Math.max(0.05, s.w || 1);
+      const l = Math.max(0.05, s.l || 1);
+      const segX = Math.max(1, Math.min(4, Math.ceil(w / 1.1)));
+      const segZ = Math.max(1, Math.min(40, Math.ceil(l / 1.6)));
+      const sx = typeof s.x === "number" ? s.x : 0;
+      const sz = typeof s.z === "number" ? s.z : 0;
+      const same = mesh.userData.owned && mesh.userData.segX === segX && mesh.userData.segZ === segZ &&
+        Math.abs(mesh.userData.w - w) < 0.02 && Math.abs(mesh.userData.l - l) < 0.02;
+      if (!same) {
+        const next = new THREE.PlaneGeometry(w, l, segX, segZ);
+        next.rotateX(-Math.PI / 2);
+        if (mesh.userData.owned) mesh.geometry.dispose();
+        mesh.geometry = next;
+        mesh.userData.owned = true;
+        mesh.userData.segX = segX;
+        mesh.userData.segZ = segZ;
+        mesh.userData.w = w;
+        mesh.userData.l = l;
+        const src = next.attributes.position;
+        const base = new Float32Array(src.count * 2);
+        for (let i = 0; i < src.count; i++) {
+          base[i * 2] = src.getX(i);
+          base[i * 2 + 1] = src.getZ(i);
+        }
+        mesh.userData.base = base;
+      }
+      const pos = mesh.geometry.attributes.position;
+      const base = mesh.userData.base;
+      for (let i = 0; i < pos.count; i++) {
+        const lx = base[i * 2];
+        const lz = base[i * 2 + 1];
+        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.08, lz);
+      }
+      pos.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.position.set(sx, 0, sz);
+      mesh.rotation.set(0, 0, 0);
+      mesh.scale.set(1, 1, 1);
+    }
     function syncStrips(list) {
       const n = Math.min(list.length, 160);
       while (stripPool.length < n) {
@@ -1387,16 +1460,53 @@
       for (let i = 0; i < stripPool.length; i++) {
         const m = stripPool[i];
         if (i < n) {
-          const s = list[i] || {};
           m.visible = true;
-          const sx = typeof s.x === "number" ? s.x : 0;
-          const sz = typeof s.z === "number" ? s.z : 0;
-          m.position.set(sx, snowY(sx, sz) + 0.06, sz);
-          m.scale.set(Math.max(0.05, s.w || 1), 1, Math.max(0.05, s.l || 1));
+          layStrip(m, list[i] || {});
         } else {
           m.visible = false;
         }
       }
+    }
+    let guideMesh = null;
+    let guideKey = "";
+    function syncGuide(g) {
+      if (!g || typeof g.x0 !== "number") {
+        if (guideMesh) guideMesh.visible = false;
+        return;
+      }
+      const key = g.x0 + "," + g.x1 + "," + g.z0 + "," + g.z1;
+      if (key !== guideKey) {
+        guideKey = key;
+        if (guideMesh) {
+          scene.remove(guideMesh);
+          guideMesh.geometry.dispose();
+        }
+        const cx = (g.x0 + g.x1) / 2;
+        let zDown = g.z0;
+        for (let z = g.z0; z <= g.z1; z += 0.4) {
+          if (snowY(cx, z) >= 0.45) zDown = z;
+        }
+        const w = g.x1 - g.x0;
+        const d = Math.max(0.4, zDown - g.z0);
+        const geo = new THREE.PlaneGeometry(w, d, 2, Math.max(8, Math.ceil(d / 1.6)));
+        geo.rotateX(-Math.PI / 2);
+        const midZ = (g.z0 + zDown) / 2;
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const wx = cx + pos.getX(i);
+          const wz = midZ + pos.getZ(i);
+          pos.setY(i, snowY(wx, wz) + 0.04);
+        }
+        geo.computeVertexNormals();
+        guideMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+          color: 0xf2c14e, roughness: 1, transparent: true, opacity: 0.62,
+          depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+        }));
+        guideMesh.renderOrder = 1;
+        guideMesh.position.set(cx, 0, midZ);
+        scene.add(guideMesh);
+      }
+      guideMesh.visible = true;
     }
 
     // Серый «неподготовленный» покров рабочего склона на горе (SYNC.md:

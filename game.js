@@ -52,8 +52,9 @@
   const TABLE = { x: -1.55, z: 2.35 };
   const COMPUTER = { x: 5.75, z: 3.15 };
   const LIFT_POS = { x: 18, z: -42 };
-  // One wide run on the mountain, beside the chair lift (x ≈ 18). Not the flat pad.
+  // The hill stays wide. The yellow guide is only the snow to groom now.
   const SLOPE_RECT = { x0: -14, x1: 22, z0: -118, z1: -44 };
+  const GUIDE = { x0: 14.4, x1: 17.4, z0: -118, z1: -44 };
   function spawnCam() {
     if (state.intro && !state.intro.done) {
       return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
@@ -214,8 +215,8 @@
   // The flat yard, the shop apron and the road stay at ground 0 and do not count.
   const GROOM_RISE = 0.45;
   function onGroom(x, z) {
-    if (x < SLOPE_RECT.x0 || x > SLOPE_RECT.x1) return false;
-    if (z < SLOPE_RECT.z0 || z > SLOPE_RECT.z1) return false;
+    if (x < GUIDE.x0 || x > GUIDE.x1) return false;
+    if (z < GUIDE.z0 || z > GUIDE.z1) return false;
     return groundY(x, z) >= GROOM_RISE;
   }
   function resetPass() {
@@ -238,18 +239,18 @@
   }
   function coverFraction() {
     if (!strips.length) return 0;
-    const cols = 60;
-    const rows = 44;
-    const dx = (SLOPE_RECT.x1 - SLOPE_RECT.x0) / cols;
-    const dz = (SLOPE_RECT.z1 - SLOPE_RECT.z0) / rows;
+    const cols = 8;
+    const rows = 48;
+    const dx = (GUIDE.x1 - GUIDE.x0) / cols;
+    const dz = (GUIDE.z1 - GUIDE.z0) / rows;
     const cells = new Uint8Array(cols * rows);
     const live = new Uint8Array(cols * rows);
     let total = 0;
     let n = 0;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const x = SLOPE_RECT.x0 + (c + 0.5) * dx;
-        const z = SLOPE_RECT.z0 + (r + 0.5) * dz;
+        const x = GUIDE.x0 + (c + 0.5) * dx;
+        const z = GUIDE.z0 + (r + 0.5) * dz;
         if (!onGroom(x, z)) continue;
         live[r * cols + c] = 1;
         total += 1;
@@ -258,10 +259,10 @@
     if (!total) return 0;
     for (let s = 0; s < strips.length; s++) {
       const strip = strips[s];
-      const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - SLOPE_RECT.x0) / dx));
-      const c1 = Math.min(cols - 1, Math.floor((strip.x + strip.w / 2 - SLOPE_RECT.x0) / dx));
-      const r0 = Math.max(0, Math.floor((strip.z - strip.l / 2 - SLOPE_RECT.z0) / dz));
-      const r1 = Math.min(rows - 1, Math.floor((strip.z + strip.l / 2 - SLOPE_RECT.z0) / dz));
+      const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - GUIDE.x0) / dx));
+      const c1 = Math.min(cols - 1, Math.floor((strip.x + strip.w / 2 - GUIDE.x0) / dx));
+      const r0 = Math.max(0, Math.floor((strip.z - strip.l / 2 - GUIDE.z0) / dz));
+      const r1 = Math.min(rows - 1, Math.floor((strip.z + strip.l / 2 - GUIDE.z0) / dz));
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const i = r * cols + c;
@@ -278,10 +279,10 @@
     let x1 = piece.x + piece.w / 2;
     let z0 = piece.z - piece.l / 2;
     let z1 = piece.z + piece.l / 2;
-    x0 = Math.max(x0, SLOPE_RECT.x0);
-    x1 = Math.min(x1, SLOPE_RECT.x1);
-    z0 = Math.max(z0, SLOPE_RECT.z0);
-    z1 = Math.min(z1, SLOPE_RECT.z1);
+    x0 = Math.max(x0, GUIDE.x0);
+    x1 = Math.min(x1, GUIDE.x1);
+    z0 = Math.max(z0, GUIDE.z0);
+    z1 = Math.min(z1, GUIDE.z1);
     const cx = (x0 + x1) / 2;
     let guard = 0;
     while (z1 - z0 > 0.12 && groundY(cx, z1) < GROOM_RISE && guard < 40) {
@@ -992,6 +993,7 @@
       machineLevel: stats.level,
       groomWidth: stats.width,
       strips: strips,
+      guide: state.phase === "groom" ? GUIDE : null,
     };
     if (state.phase === "groom") opts.groomPct = R.groomPct(state);
     if (driving) {
