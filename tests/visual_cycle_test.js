@@ -4,9 +4,10 @@ const {
   sleepNight,
   snowfallIntensity,
   riderBodyYaw,
-  shaibaCarrierZ,
   shaibaLoopPose,
   serpentineX,
+  liftGuestX,
+  liftTowVisible,
 } = require('../world3d.js');
 
 test('night appears only during the sleep transition', () => {
@@ -26,13 +27,6 @@ test('snowfall is periodic and bounded', () => {
 test('snowboarders face sideways while skiers face forward', () => {
   assert.equal(riderBodyYaw('board2'), Math.PI / 2);
   assert.equal(riderBodyYaw('ski2'), 0);
-});
-
-test('shaiba carriers move only while the level-zero lift runs', () => {
-  assert.equal(shaibaCarrierZ(-30, false, 0), -30);
-  assert.equal(shaibaCarrierZ(-30, true, 2), -30);
-  assert.ok(Math.abs(shaibaCarrierZ(-30, true, 0) - (-30 - 1.1 * 0.016)) < 1e-9);
-  assert.equal(shaibaCarrierZ(-70, true, 0), -12);
 });
 
 test('shaiba carriers follow a continuous closed loop', () => {
@@ -61,4 +55,15 @@ test('downhill serpentine stays inside the cleared strip', () => {
     max = Math.max(max, x);
   }
   assert.ok(max - min > 1.0);
+});
+
+test('guests enter the left lift line and never circle back with carriers', () => {
+  assert.equal(liftGuestX(15.9, -50), 15.9);
+  assert.equal(liftGuestX(15.9, -54), 17.4);
+  assert.equal(liftGuestX(15.9, -110), 17.4);
+  assert.equal(liftTowVisible('up', -50), false);
+  assert.equal(liftTowVisible('up', -54), true);
+  assert.equal(liftTowVisible('up', -110), true);
+  assert.equal(liftTowVisible('up', -112), false);
+  assert.equal(liftTowVisible('down', -70), false);
 });

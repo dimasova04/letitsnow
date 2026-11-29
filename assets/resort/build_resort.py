@@ -801,20 +801,37 @@ def build_shaiba_line():
                 (math.pi / 2, 0, 0), verts=24)
     for i in range(len(ys) - 1):
         y0, y1 = ys[i], ys[i + 1]
-        z0, z1 = slope_z(17.4, y0) + 6.3, slope_z(17.4, y1) + 6.3
-        length = math.hypot(y1 - y0, z1 - z0)
-        ang = math.atan2(z1 - z0, y1 - y0)
         for x in (17.4, 18.6):
-            cyl("shaiba_cable", (x, (y0 + y1) / 2, (z0 + z1) / 2), 0.025,
-                length, cableMat, root, (math.pi / 2 - ang, 0, 0))
+            p0 = mathutils.Vector((x, y0, slope_z(x, y0) + 6.3))
+            p1 = mathutils.Vector((x, y1, slope_z(x, y1) + 6.3))
+            delta = p1 - p0
+            cyl("shaiba_cable", (p0 + p1) / 2, 0.025,
+                delta.length, cableMat, root, delta.to_track_quat('Z', 'Y').to_euler())
     # Два редких носителя. Пустые группы двигает world3d.js по рельефу.
     for i, y in enumerate((12, 41)):
         carrier = bpy.data.objects.new("shaiba_carrier_%d" % i, None)
         link_scene(carrier)
         carrier.parent = root
         carrier.location = (17.4, y, slope_z(17.4, y))
-        cyl("shaiba_disk_stick", (0, 0, 2.85), 0.03, 5.7, liftSteel, carrier)
+        cyl("shaiba_disk_stick", (0, 0, 3.15), 0.03, 6.3, liftSteel, carrier)
         cyl("shaiba_disk", (0, 0, 0.6), 0.34, 0.09, liftRed, carrier, verts=24)
+    # Направляющие очереди снизу и выхода сверху. Гости не едут по кругу:
+    # входят на левую ветвь, сходят наверху, пустые носители возвращаются справа.
+    def queue_rail(p0, p1):
+        a = mathutils.Vector((p0[0], p0[1], slope_z(p0[0], p0[1]) + 0.9))
+        b = mathutils.Vector((p1[0], p1[1], slope_z(p1[0], p1[1]) + 0.9))
+        delta = b - a
+        cyl("shaiba_queue_rail", (a + b) / 2, 0.035, delta.length,
+            liftSteel, root, delta.to_track_quat('Z', 'Y').to_euler())
+        for p in (a, b):
+            ground = slope_z(p.x, p.y)
+            cyl("shaiba_queue_post", (p.x, p.y, ground + 0.45), 0.04, 0.9, liftSteel, root)
+    queue_rail((15.2, 7), (15.2, 10))
+    queue_rail((16.6, 7), (16.6, 10))
+    queue_rail((15.2, 10), (16.7, 12))
+    queue_rail((16.6, 10), (18.1, 12))
+    queue_rail((16.7, 70), (15.2, 73))
+    queue_rail((18.1, 70), (16.6, 73))
     try:
         font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
     except Exception:

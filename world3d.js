@@ -44,6 +44,13 @@
     const amplitude = Math.max(0, (typeof width === "number" ? width : 2.2) / 2 - 0.35);
     return baseX + Math.sin(z * 0.22 + (seed || 0)) * amplitude;
   }
+  function liftGuestX(baseX, z) {
+    const entry = clamp01((-z - 52) / 2);
+    return baseX + (17.4 - baseX) * entry;
+  }
+  function liftTowVisible(phase, z) {
+    return phase === "up" && z <= -52 && z >= -110;
+  }
 
   function create(canvas) {
     const THREE = window.THREE;
@@ -673,12 +680,13 @@
         // Подъём прямой; на спуске графика добавляет небольшую змейку внутри полосы.
         const riding = ph === "up" || ph === "down";
         if (riding) rx = Math.max(14.4, Math.min(17.4, rx));
+        if (ph === "up") rx = liftGuestX(rx, rz);
         if (ph === "down") rx = serpentineX(rx, rz, fig.userData.seed, rideWidth);
         if (riding) rx = Math.max(14.4, Math.min(17.4, rx));
         fig.position.set(rx, snowY(rx, rz), rz);
         fig.rotation.y = ry;
         if (fig.userData.body) fig.userData.body.rotation.y = riderBodyYaw(r.id);
-        if (fig.userData.tow) fig.userData.tow.visible = ph === "up";
+        if (fig.userData.tow) fig.userData.tow.visible = liftTowVisible(ph, rz);
         // Фаза down: лёгкий наклон вниз по склону.
         fig.rotation.x = ph === "down" ? 0.12 : 0;
         fig.rotation.z = Math.sin(clock.t * 2.2 + fig.userData.seed) * (riding ? 0.012 : 0.035);
@@ -2231,6 +2239,8 @@
       riderBodyYaw: riderBodyYaw,
       shaibaLoopPose: shaibaLoopPose,
       serpentineX: serpentineX,
+      liftGuestX: liftGuestX,
+      liftTowVisible: liftTowVisible,
     };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };
