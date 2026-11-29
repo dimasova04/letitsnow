@@ -1160,6 +1160,12 @@
       closedLabel = t;
     }
     function mountRackSigns(model, title) {
+      let bakedFront = false;
+      model.traverse(function (o) {
+        if (o.userData && o.userData.labels_front) bakedFront = true;
+      });
+      if (bakedFront) return;
+      // Фолбэк для прежних GLB: раньше запечённые надписи были на обратной грани.
       model.traverse(function (o) {
         const n = o.name || "";
         if (/stock_(title|[1-5])$/.test(n)) o.visible = false;
