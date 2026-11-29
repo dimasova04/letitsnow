@@ -395,23 +395,86 @@ def build_board_library():
         move_to(o, coll)
     return coll
 
+def build_board_rack():
+    # Отдельная общая станина сноубордов: 5 ячеек и табло остатка.
+    coll, root = new_coll("board_rack")
+    before = set(bpy.data.objects)
+    box("board_rack_base", (0, 0, 0.06), (2.2, 0.6, 0.12), woodDark, root)
+    box("board_rack_bar", (0, 0, 1.15), (2.1, 0.06, 0.06), woodLight, root)
+    for i in range(6):
+        box("board_rack_divider", (-1.0 + i * 0.4, 0, 0.82), (0.045, 0.5, 1.55), woodDark, root, 0.008)
+    source = bpy.data.collections["snowboard"]
+    source_objects = [o for o in source.all_objects if o.type == 'MESH']
+    for i in range(5):
+        item = bpy.data.objects.new("board_cell_item", None)
+        link_scene(item)
+        item.parent = root
+        item.location = (-0.8 + i * 0.4, 0, 0.88)
+        item.rotation_euler = (math.pi / 2 - 0.12, 0, 0)
+        for src in source_objects:
+            dup = src.copy()
+            dup.data = src.data
+            link_scene(dup)
+            dup.name = "board_cell_%d_%s" % (i + 1, src.name)
+            dup.parent = item
+            dup.location = src.location.copy()
+            dup.rotation_euler = src.rotation_euler.copy()
+            dup.scale = src.scale.copy()
+    box("board_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.38), woodDark, root, 0.025)
+    bpy.ops.object.text_add(location=(0, 0.075, 1.81))
+    txt = bpy.context.object
+    txt.name = "board_stock_text"
+    txt.data.body = "СНОУБОРДОВ: 5"
+    txt.data.size = 0.14
+    txt.data.align_x = 'CENTER'
+    txt.data.extrude = 0.004
+    txt.rotation_euler = (math.pi / 2, 0, math.pi)
+    txt.data.materials.append(lampWarm)
+    try:
+        txt.data.font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
+    except Exception:
+        pass
+    txt.parent = root
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    root.location = (-8.2, -5.4, 0)
+    return coll
+
 def build_rack():
-    # Стойка у магазина: 5 лыж пяти цветов + сноуборд
+    # Общая станина: 5 ячеек, пары не привязаны к персональным слотам.
     coll, root = new_coll("rack")
     before = set(bpy.data.objects)
-    box("rack_base", (0, 0, 0.06), (1.6, 0.5, 0.12), woodDark, root)
-    box("rack_bar", (0, 0, 1.15), (1.6, 0.06, 0.06), woodLight, root)
-    for s in (-1, 1):
-        box("rack_post", (s * 0.75, 0, 0.6), (0.08, 0.08, 1.2), woodDark, root)
+    box("rack_base", (0, 0, 0.06), (2.2, 0.55, 0.12), woodDark, root)
+    box("rack_bar", (0, 0, 1.15), (2.1, 0.06, 0.06), woodLight, root)
+    for i in range(6):
+        box("rack_divider", (-1.0 + i * 0.4, 0, 0.82), (0.045, 0.45, 1.55), woodDark, root, 0.008)
     for i, (cname, cmat) in enumerate(skiColors.items()):
-        before2 = set(bpy.data.objects)
-        sk = ski_mesh("ski_" + cname, cmat, None)
-        sk.rotation_euler = (math.pi / 2 - 0.12, 0, 0)
-        sk.location = (-0.6 + i * 0.3, 0, 0.9)
-        for o in set(bpy.data.objects) - before2:
-            if o.parent is None and o != sk:
-                o.parent = sk
-                o.location = (0, -0.1, 0.035)
+        for side, suffix in ((-1, "a"), (1, "b")):
+            before2 = set(bpy.data.objects)
+            sk = ski_mesh("ski_%s_%s" % (cname, suffix), cmat, None)
+            sk.parent = root
+            sk.rotation_euler = (math.pi / 2 - 0.12, 0, 0)
+            sk.location = (-0.8 + i * 0.4 + side * 0.07, 0, 0.86)
+            for o in set(bpy.data.objects) - before2:
+                if o.parent is None and o != sk:
+                    o.parent = sk
+                    o.location = (0, -0.1, 0.035)
+    # Табло — только внешний вид; реальное число подставляет механика.
+    box("rack_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.38), woodDark, root, 0.025)
+    bpy.ops.object.text_add(location=(0, 0.075, 1.81))
+    txt = bpy.context.object
+    txt.name = "rack_stock_text"
+    txt.data.body = "В НАЛИЧИИ: 5 ПАР"
+    txt.data.size = 0.13
+    txt.data.align_x = 'CENTER'
+    txt.data.extrude = 0.004
+    txt.rotation_euler = (math.pi / 2, 0, math.pi)
+    txt.data.materials.append(lampWarm)
+    try:
+        txt.data.font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
+    except Exception:
+        pass
+    txt.parent = root
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     root.location = (-5.6, -5.4, 0)
@@ -576,6 +639,45 @@ def build_garage():
     root.location = (-24, -3, 0)
     return coll
 
+# ---------- distant snowy hills and forest horizon ----------
+def build_backdrop():
+    # Большая снежная основа закрывает края основной карты.
+    box("snow_ground", (0, 70, -0.7), (2000, 2000, 1.0), forestSnow, None, 0)
+    verts, faces = [], []
+    nx, ny = 100, 24
+    def hill_z(x, y):
+        t = max(0.0, min(1.0, (y - 112.0) / 148.0))
+        return 14.2 + 18.0 * t + 5.0 * math.sin(x * 0.026 + t * 2.0) * math.sin(t * math.pi) + 2.0 * math.sin(x * 0.07) * math.sin(t * math.pi)
+    for j in range(ny + 1):
+        y = 112 + j * 148 / ny
+        for i in range(nx + 1):
+            x = -500 + i * 1000 / nx
+            verts.append((x, y, hill_z(x, y)))
+    for j in range(ny):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            faces.append((a, a + 1, a + nx + 2, a + nx + 1))
+    hills = mesh_obj("distant_hills", verts, faces, forestSnow)
+    for p in hills.data.polygons:
+        p.use_smooth = True
+    variants = [bpy.data.collections["pine_%d" % i] for i in range(3)]
+    forest = bpy.data.collections.new("distant_forest")
+    bpy.context.scene.collection.children.link(forest)
+    for i in range(180):
+        x = random.uniform(-260, 260)
+        y = random.uniform(119, 190)
+        inst = bpy.data.objects.new("distant_pine", None)
+        inst.instance_type = 'COLLECTION'
+        inst.instance_collection = random.choice(variants)
+        inst.location = (x, y, hill_z(x, y) - 0.05)
+        s = random.uniform(1.0, 1.8)
+        inst.scale = (s, s, s)
+        inst.rotation_euler.z = random.uniform(0, 6.28)
+        forest.objects.link(inst)
+    # Видимый диск низкого солнца, основной свет по-прежнему даёт объект Sun.
+    sunDisk = M("M_SunDisk", (1.0, 0.58, 0.3), 0.5, emit=4.0)
+    sphere("dawn_sun_disk", (-70, 180, 34), (3.5, 3.5, 3.5), sunDisk)
+
 # ---------- weather ----------
 def build_snowfall():
     flake = M("M_Flake", (0.95, 0.97, 1.0), 0.6, emit=0.4)
@@ -649,11 +751,11 @@ def setup_light(dusk=False):
 
 # ---------- cameras ----------
 def setup_camera():
-    bpy.ops.object.camera_add(location=(15, -27, 9))
+    bpy.ops.object.camera_add(location=(34, -48, 24))
     cam = bpy.context.object
     cam.name = "cam_main"
-    cam.rotation_euler = (mathutils.Vector((-1, 8, 3.5)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
-    cam.data.lens = 34
+    cam.rotation_euler = (mathutils.Vector((-5, 35, 8)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
+    cam.data.lens = 26
     bpy.context.scene.camera = cam
     scene = bpy.context.scene
     scene.render.engine = 'BLENDER_EEVEE'
@@ -672,6 +774,7 @@ strip = build_strip()
 whiteFull = build_white_slope()
 glow = build_glow()
 forestCount = build_forest()
+build_backdrop()
 shopColl = build_shop()
 rackColl = build_rack()
 skiColl = build_ski_library()
@@ -680,9 +783,8 @@ charColl = build_character()
 # Персонаж у входа в магазин
 charColl.objects["character_root"].location = (2.0, -13.5, 0)
 charColl.objects["character_root"].rotation_euler.z = math.pi
-# Сноуборд у стойки
-boardColl.objects["snowboard_root"].location = (-6.6, -5.2, 0.75)
-boardColl.objects["snowboard_root"].rotation_euler = (math.pi / 2 - 0.15, 0, 0.2)
+# Общая пятиячеечная станина сноубордов рядом с лыжной.
+boardRackColl = build_board_rack()
 
 liftColls = {k: build_lift(k) for k in ("shaiba", "shvabra", "chairs", "gondola")}
 place_chairs_in_scene(liftColls["chairs"])
