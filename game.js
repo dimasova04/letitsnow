@@ -72,12 +72,7 @@
   const held = {};
   let briefSig = "";
   let promptsHidden = false;
-  if (state.intro && state.intro.seated && !state.intro.done) {
-    driving = true;
-    drivePose.x = -5;
-    drivePose.z = -8;
-    drivePose.yaw = 0;
-  }
+  if (state.intro && state.intro.seated && !state.intro.done) driving = true;
   let tabletOpen = false;
   let tabletTab = "shop";
   let spot = null;
@@ -136,9 +131,10 @@
   }
   function introOn() { return !!(state.intro && !state.intro.done); }
   function nearMachine() {
-    const dx = cam.x - PARK.x;
-    const dz = cam.z - PARK.z;
-    return !driving && dx * dx + dz * dz < 9;
+    if (driving) return false;
+    const dx = cam.x - drivePose.x;
+    const dz = cam.z - drivePose.z;
+    return dx * dx + dz * dz < 9;
   }
   function persist() {
     localStorage.setItem(SAVE, JSON.stringify(state));
@@ -164,7 +160,7 @@
       if (e.type === "upgrade" || e.type === "open") flash = 0.45;
       if (e.type === "open") dismount();
       if (e.type === "morning") {
-        driving = false;
+        if (driving) dismount();
         resetPass();
       }
     });
@@ -188,8 +184,12 @@
     // Shop floor, behind the slope-facing wall.
     if (z >= 0.4 && z <= 5.85 && Math.abs(x) <= 3.35) {
       const counter = z > 3.95 && z < 4.85 && Math.abs(x) < 2.25;
-      return !counter;
+      if (counter) return false;
+      if (Math.abs(x - TABLE.x) < 0.62 && Math.abs(z - TABLE.z) < 0.42) return false;
+      return true;
     }
+    // Rest-room opening from the shop: world (4.4, 2.5), about 1.1 m wide.
+    if (x >= 3.2 && x <= 4.7 && z >= 1.9 && z <= 3.1) return true;
     // Door through that wall, then the porch in front of it.
     if (Math.abs(x) <= 0.7 && z > -0.15 && z < 0.6) return true;
     if (Math.abs(x) <= 1.25 && z >= -1.75 && z <= 0.02) return true;
@@ -243,20 +243,24 @@
   function resetPass() {
     strips = [];
     bladeDown = false;
-    drivePose.x = PARK.x;
-    drivePose.z = PARK.z;
-    drivePose.yaw = PARK.yaw;
   }
   function dismount() {
     if (!driving) return;
     driving = false;
     bladeDown = false;
-    cam.x = Math.max(-18, Math.min(18, drivePose.x + 1.6));
-    cam.z = Math.min(-0.8, drivePose.z + 1.4);
+    const side = drivePose.yaw + Math.PI / 2;
+    const sx = Math.cos(side);
+    const sz = -Math.sin(side);
+    let px = drivePose.x + sx * 1.35;
+    let pz = drivePose.z + sz * 1.35;
+    if (!walkable(px, pz)) {
+      px = drivePose.x - sx * 1.35;
+      pz = drivePose.z - sz * 1.35;
+    }
+    cam.x = px;
+    cam.z = pz;
     cam.yaw = drivePose.yaw;
-    drivePose.x = PARK.x;
-    drivePose.z = PARK.z;
-    drivePose.yaw = PARK.yaw;
+    cam.pitch = 0;
   }
   function coverFraction() {
     if (!strips.length) return 0;
@@ -391,9 +395,6 @@
     bladeDown = false;
     driveOrbit = 0;
     drivePitch = 0;
-    drivePose.x = Math.max(SLOPE_RECT.x0 + 1, Math.min(SLOPE_RECT.x1 - 1, PARK.x));
-    drivePose.z = SLOPE_RECT.z1 - 0.3;
-    drivePose.yaw = 0;
     if (introOn()) {
       state.intro.seated = true;
       state.intro.left = true;
@@ -1057,6 +1058,14 @@
       machineLevel: stats.level,
       groomWidth: stats.width,
       strips: strips,
+      machineAt: {
+        x: drivePose.x,
+        z: drivePose.z,
+        yaw: drivePose.yaw,
+        y: groundY(drivePose.x, drivePose.z),
+      },
+      rackStock: R.rackCount(state, "ski"),
+      boardRackStock: R.rackCount(state, "board"),
       guide: state.phase === "groom" ? GUIDE : null,
     };
     if (state.phase === "groom") opts.groomPct = R.groomPct(state);

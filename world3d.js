@@ -481,9 +481,8 @@
     const stripPool = [];
     const stripGeo = new THREE.PlaneGeometry(1, 1);
     stripGeo.rotateX(-Math.PI / 2);
-    const stripMat = new THREE.MeshStandardMaterial({
-      color: 0xf6fafd, roughness: 0.95, transparent: true, opacity: 0.96,
-      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    const stripMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
     });
     for (let lv = 0; lv < 5; lv++) {
       (function (level) {
@@ -534,35 +533,51 @@
     let boardTpl = null;
     function makeRider(id, colorHex) {
       const g = new THREE.Group();
-      if (characterTpl) {
-        const person = characterTpl.clone(true);
-        g.add(person);
-      } else {
-        g.add(makePerson(0x3557a0, false));
-      }
+      const body = new THREE.Group();
+      const gear = new THREE.Group();
+      g.add(body, gear);
+      let seed = 0;
+      const riderId = id || "ski1";
+      for (let i = 0; i < riderId.length; i++) seed = (seed * 31 + riderId.charCodeAt(i)) >>> 0;
+      const suits = [0x8e2f45, 0x197b7a, 0xc7952c, 0x2f5f9f, 0x704b94];
+      const helmets = [0xf0d5a4, 0x263d59, 0xe8ecef, 0xb53646, 0x334c3c];
+      const person = characterTpl ? characterTpl.clone(true) : makePerson(suits[seed % suits.length], false);
+      person.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        o.material = o.material.clone();
+        const materialName = o.material.name || "";
+        if (materialName === "M_Suit" || /^(torso|arm)/.test(o.name || "")) {
+          o.material.color.setHex(suits[seed % suits.length]);
+        } else if (materialName === "M_Helmet" || /^helmet/.test(o.name || "")) {
+          o.material.color.setHex(helmets[seed % helmets.length]);
+        }
+      });
+      body.add(person);
+      body.rotation.y = riderBodyYaw(id);
+      body.scale.setScalar(0.94 + (seed % 12) / 100);
       const c = colorHex == null ? 0x2f6fad : colorHex;
       const board = /^board/.test(id || "");
       if (board && boardTpl) {
         const b = boardTpl.clone(true);
         b.position.set(0, 0.04, 0.05);
-        g.add(b);
+        gear.add(b);
       } else if (!board && skiTpl) {
         for (let s = -1; s <= 1; s += 2) {
           const ski = skiTpl.clone(true);
           ski.position.set(s * 0.09, 0.04, 0.05);
-          g.add(ski);
+          gear.add(ski);
         }
       } else if (board) {
         const b = makeSki(id, c);
         b.rotation.x = Math.PI / 2;
         b.position.set(0, 0.045, 0.05);
-        g.add(b);
+        gear.add(b);
       } else {
         for (let s = -1; s <= 1; s += 2) {
           const ski = makeSki(id, c);
           ski.rotation.x = Math.PI / 2;
           ski.position.set(s * 0.09, 0.045, 0.05);
-          g.add(ski);
+          gear.add(ski);
         }
       }
       // Жердь с диском шайбы: видна только в фазе "up" — гость стоит на снегу
@@ -575,6 +590,8 @@
       tow.add(towPole, towDisc);
       tow.visible = false;
       g.add(tow);
+      g.userData.body = body;
+      g.userData.gear = gear;
       g.userData.tow = tow;
       return g;
     }
@@ -605,7 +622,8 @@
         if (riding) rx = Math.max(14.4, Math.min(17.4, rx));
         fig.position.set(rx, snowY(rx, rz), rz);
         fig.rotation.y = ry;
-        if (fig.userData.tow) fig.userData.tow.visible = riding;
+        if (fig.userData.body) fig.userData.body.rotation.y = riderBodyYaw(r.id);
+        if (fig.userData.tow) fig.userData.tow.visible = ph === "up";
         // Фаза down: лёгкий наклон вниз по склону.
         fig.rotation.x = ph === "down" ? 0.12 : 0;
         fig.rotation.z = Math.sin(clock.t * 2.2 + fig.userData.seed) * (riding ? 0.012 : 0.035);
@@ -835,11 +853,37 @@
       scene.add(model);
       garageShell.visible = false;
     });
+    let skiRackModel = null;
+    let boardRackModel = null;
+    function gearSlot(obj) {
+      let o = obj;
+      while (o) {
+        const n = o.name || "";
+        if (n.indexOf("gold") >= 0) return 0;
+        if (n.indexOf("green") >= 0) return 1;
+        if (n.indexOf("red") >= 0) return 2;
+        if (n.indexOf("blue") >= 0) return 3;
+        if (n.indexOf("pink") >= 0) return 4;
+        o = o.parent;
+      }
+      return -1;
+    }
+    function showRackGear(model, count) {
+      if (!model) return;
+      const n = Math.max(0, count | 0);
+      model.traverse(function (o) {
+        const slot = gearSlot(o);
+        if (slot < 0) return;
+        o.visible = slot < n;
+      });
+    }
     loadResort("rack_five_colors.glb", function (model) {
       if (!model) return;
       model.position.set(-2.55, 0, 2.4);
       model.rotation.y = Math.PI / 2;
       scene.add(model);
+      skiRackModel = model;
+      showRackGear(model, 0);
       fallbackRacks.visible = false;
       // Общее табло держится над GLB-стойкой (фолбэк-стойка стоит у стены).
       rackPanel.position.set(-2.55, 2.25, 2.4);
@@ -849,10 +893,21 @@
       model.position.set(2.55, 0, 4.55);
       model.rotation.y = -Math.PI / 2;
       scene.add(model);
+      boardRackModel = model;
+      showRackGear(model, 0);
       boardPanel.position.set(2.55, 1.8, 4.55);
     });
     loadResort("order_table.glb", function (model) {
       if (!model) return;
+      model.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        const src = o.material;
+        o.material = src.clone();
+        o.material.transparent = false;
+        o.material.opacity = 1;
+        o.material.depthWrite = true;
+        o.material.side = THREE.DoubleSide;
+      });
       model.position.set(TABLE_POS.x, 0, TABLE_POS.z);
       scene.add(model);
       fallbackTable.visible = false;
@@ -1016,10 +1071,17 @@
       } else if (activeBay >= 0) {
         machineAnchor.position.set(GARAGE_X, 0, baySlots[activeBay].position.z);
         machineAnchor.rotation.y = Math.PI; // носом к фасаду гаража
+      } else if (opts.machineAt && typeof opts.machineAt.x === "number") {
+        const yaw = typeof opts.machineAt.yaw === "number" ? opts.machineAt.yaw : 0;
+        const gy = typeof opts.machineAt.y === "number" ? opts.machineAt.y : 0;
+        machineAnchor.position.set(opts.machineAt.x, gy, opts.machineAt.z);
+        machineAnchor.rotation.y = yaw - Math.PI / 2;
       } else {
         machineAnchor.position.set(-5.4, 0, -1.1);
         machineAnchor.rotation.y = -Math.PI / 2;
       }
+      showRackGear(skiRackModel, opts.rackStock);
+      showRackGear(boardRackModel, opts.boardRackStock);
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
       const bladeTarget = drive && drive.bladeDown ? 1 : 0;
       bladeT += (bladeTarget - bladeT) * 0.1;
@@ -1233,21 +1295,6 @@
     function skiRack(x, y, z) {
       addBox(x, 0.15, z, 0.5, 0.08, 1.4, mat(0x4a2c1c), true);
       addBox(x, 1.15, z, 0.08, 1.7, 0.08, mat(0x3a241c), true);
-      // Rack stock mirrors the tiers from balance.js GEAR_LIST.
-      const stock = [
-        { id: "ski1", color: 0x2f6fad },
-        { id: "ski1", color: 0xc4374a },
-        { id: "ski2", color: 0xf4f0e6 },
-        { id: "ski2", color: 0x1f4d6e },
-        { id: "ski3", color: 0xe23e57 },
-        { id: "ski3", color: 0x234e8a },
-      ];
-      stock.forEach(function (s, i) {
-        const ski = makeSki(s.id, s.color);
-        ski.position.set(x + 0.12, 1.15, z - 0.55 + i * 0.2);
-        ski.rotation.z = -0.08;
-        meshParent.add(ski);
-      });
     }
 
     function helmetShelves(x, z) {
@@ -1537,7 +1584,7 @@
       for (let i = 0; i < pos.count; i++) {
         const lx = base[i * 2];
         const lz = base[i * 2 + 1];
-        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.16, lz);
+        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.22, lz);
       }
       pos.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
@@ -1549,7 +1596,7 @@
       const n = Math.min(list.length, 160);
       while (stripPool.length < n) {
         const m = new THREE.Mesh(stripGeo, stripMat);
-        m.renderOrder = 2;
+        m.renderOrder = 3;
         stripsRoot.add(m);
         stripPool.push(m);
       }
@@ -1611,11 +1658,11 @@
         geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
         geo.setIndex(idx);
         geo.computeVertexNormals();
-        guideMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-          color: 0xf2c14e, roughness: 1, transparent: true, opacity: 0.62,
-          depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+        guideMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+          color: 0xf2c14e, transparent: true, opacity: 0.82,
+          depthTest: false, depthWrite: false, side: THREE.DoubleSide,
         }));
-        guideMesh.renderOrder = 1;
+        guideMesh.renderOrder = 4;
         scene.add(guideMesh);
       }
       guideMesh.visible = true;
@@ -1771,18 +1818,6 @@
 
     function boardStand(x, z) {
       addBox(x, 0.1, z, 0.6, 0.06, 0.24, mat(0x4a2c1c), true);
-      const stock = [
-        { id: "board1", color: 0xe07a2f },
-        { id: "board2", color: 0x1d3557 },
-        { id: "board3", color: 0x22262c },
-      ];
-      stock.forEach(function (s, i) {
-        const b = makeBoard(s.id, s.color);
-        b.position.set(x - 0.18 + i * 0.18, 0.78, z);
-        b.rotation.x = -0.12;
-        b.rotation.z = 0.06 - i * 0.05;
-        meshParent.add(b);
-      });
     }
 
     const fallMarkMap = (function () {
@@ -1808,21 +1843,58 @@
       return tex;
     })();
 
+    const injuredCache = new Map();
+    function makeInjured(id) {
+      const g = new THREE.Group();
+      const person = characterTpl ? characterTpl.clone(true) : makePerson(0xb53646, false);
+      person.rotation.z = -Math.PI / 2;
+      person.position.y = 0.22;
+      g.add(person);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.62, 0.045, 8, 32),
+        new THREE.MeshBasicMaterial({ color: 0xffd34e, transparent: true, opacity: 0.75, depthWrite: false })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.06;
+      g.add(ring);
+      const mark = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.62, 0.78),
+        new THREE.MeshBasicMaterial({ map: fallMarkMap, transparent: true, depthTest: false, side: THREE.DoubleSide })
+      );
+      mark.position.y = 2.15;
+      mark.renderOrder = 5;
+      g.add(mark);
+      g.traverse(function (o) {
+        o.userData.kind = "injured";
+        o.userData.id = id;
+      });
+      g.userData.ring = ring;
+      g.userData.mark = mark;
+      return g;
+    }
     function syncInjured(list) {
-      while (injuredRoot.children.length) injuredRoot.remove(injuredRoot.children[0]);
+      const seen = new Set();
       list.forEach(function (inj) {
         if (typeof inj.x !== "number" || typeof inj.z !== "number") return;
         if (Math.abs(inj.x) < 8) return;
-        const mark = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.62, 0.78),
-          new THREE.MeshBasicMaterial({ map: fallMarkMap, transparent: true, depthTest: false, side: THREE.DoubleSide })
-        );
-        mark.position.set(inj.x, snowY(inj.x, inj.z) + 2.15, inj.z);
-        mark.lookAt(camera.position);
-        mark.userData.kind = "injured";
-        mark.userData.id = inj.id;
-        mark.renderOrder = 5;
-        injuredRoot.add(mark);
+        const key = String(inj.id);
+        seen.add(key);
+        let fig = injuredCache.get(key);
+        if (!fig) {
+          fig = makeInjured(inj.id);
+          injuredCache.set(key, fig);
+          injuredRoot.add(fig);
+        }
+        fig.position.set(inj.x, snowY(inj.x, inj.z), inj.z);
+        fig.userData.mark.lookAt(camera.position);
+        const pulse = 1 + 0.12 * Math.sin(clock.t * 4);
+        fig.userData.ring.scale.setScalar(pulse);
+        fig.userData.ring.material.opacity = 0.58 + 0.24 * Math.sin(clock.t * 4 + 0.7);
+      });
+      injuredCache.forEach(function (fig, key) {
+        if (seen.has(key)) return;
+        injuredRoot.remove(fig);
+        injuredCache.delete(key);
       });
     }
 
@@ -1940,7 +2012,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { sleepNight: sleepNight, snowfallIntensity: snowfallIntensity };
+    module.exports = { sleepNight: sleepNight, snowfallIntensity: snowfallIntensity, riderBodyYaw: riderBodyYaw };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };
 })();
