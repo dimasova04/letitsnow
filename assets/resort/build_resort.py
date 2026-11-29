@@ -453,14 +453,17 @@ def add_stock_text(root, name, body, location, size):
     txt.data.body = body
     txt.data.size = size
     txt.data.align_x = 'CENTER'
+    txt.data.align_y = 'CENTER'
     txt.data.extrude = 0.004
-    txt.rotation_euler = (math.pi / 2, 0, math.pi)
+    # Лицевая грань к залу в GLB — +Z, то есть Blender local −Y.
+    txt.rotation_euler = (math.pi / 2, 0, 0)
     txt.data.materials.append(lampWarm)
     try:
         txt.data.font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
     except Exception:
         pass
     txt.parent = root
+    root["labels_front"] = True
     return txt
 
 def build_board_rack():
@@ -493,9 +496,9 @@ def build_board_rack():
                 dup.data.materials.clear()
                 dup.data.materials.append(cmat)
     box("board_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.5), woodDark, root, 0.025)
-    add_stock_text(root, "board_stock_title", "СНОУБОРДЫ", (0, 0.075, 1.98), 0.13)
+    add_stock_text(root, "board_stock_title", "СНОУБОРДЫ", (0, -0.075, 1.98), 0.17)
     for i in range(5):
-        add_stock_text(root, "board_stock_%d" % (i + 1), "1", (-0.8 + i * 0.4, 0.075, 1.75), 0.11)
+        add_stock_text(root, "board_stock_%d" % (i + 1), str(i + 1), (-0.8 + i * 0.4, -0.075, 1.75), 0.18)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     # Внутри проката: правая половина задней стены (мировые координаты).
@@ -523,9 +526,9 @@ def build_rack():
                     o.location = (0, -0.1, 0.035)
     # Табло — только внешний вид; реальные числа подставляет механика.
     box("rack_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.5), woodDark, root, 0.025)
-    add_stock_text(root, "rack_stock_title", "ЛЫЖИ", (0, 0.075, 1.98), 0.13)
+    add_stock_text(root, "rack_stock_title", "ЛЫЖИ", (0, -0.075, 1.98), 0.17)
     for i in range(5):
-        add_stock_text(root, "rack_stock_%d" % (i + 1), "1 ПАРА", (-0.8 + i * 0.4, 0.075, 1.75), 0.075)
+        add_stock_text(root, "rack_stock_%d" % (i + 1), str(i + 1), (-0.8 + i * 0.4, -0.075, 1.75), 0.18)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     # Внутри проката: левая половина задней стены (мировые координаты).
