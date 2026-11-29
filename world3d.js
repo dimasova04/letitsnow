@@ -410,13 +410,22 @@
           fig.userData.seed = i * 1.7;
           ridersRoot.add(fig);
         }
-        fig.position.set(
-          typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3,
-          0,
-          typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4
-        );
-        fig.rotation.y = typeof r.yaw === "number" ? r.yaw : 0;
-        fig.rotation.z = Math.sin(clock.t * 2.2 + fig.userData.seed) * 0.035;
+        // Позу шлёт механика (SYNC.md «Прокат: 20 секунд»): x/z/yaw — место
+        // на склоне, phase — toLift/up/down/back, run — номер спуска.
+        const ph = r.phase || "";
+        let rx = typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3;
+        const rz = typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4;
+        const ry = typeof r.yaw === "number" ? r.yaw : 0;
+        // Фаза up: гость едет на кресле подъёмника — подтягиваем к линии
+        // каната (x = 1.6), поднимаем на высоту кресла, разворачиваем лицом
+        // к подножию и гасим покачивание.
+        const riding = ph === "up";
+        if (riding) rx = 1.6 + (rx - 1.6) * 0.3;
+        fig.position.set(rx, riding ? 2.82 : 0, rz);
+        fig.rotation.y = ry + (riding ? Math.PI : 0);
+        // Фаза down: лёгкий наклон вниз по склону.
+        fig.rotation.x = ph === "down" ? 0.12 : 0;
+        fig.rotation.z = Math.sin(clock.t * 2.2 + fig.userData.seed) * (riding ? 0.012 : 0.035);
       }
     }
 
