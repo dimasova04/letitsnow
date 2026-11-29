@@ -1,0 +1,972 @@
+/* Let it Snow — first-person resort counter. */
+(function () {
+  "use strict";
+
+  const R = window.Resort;
+  const canvas = document.getElementById("view");
+  if (!R || !canvas) return;
+
+  const W = 1280;
+  const H = 720;
+  const SAVE = "let-it-snow-v2";
+  const SPOTS = [
+    { id: "counter", x: 0, name: "Магазин" },
+    { id: "groomer", x: 1.7, name: "Ратрак" },
+    { id: "lift", x: 3.05, name: "Подъёмник" },
+  ];
+
+  let world = null;
+  const q = new URLSearchParams(location.search);
+  const speed = Math.max(1, Number(q.get("speed")) || 1);
+  const auto = q.get("auto") === "1";
+
+  const els = {
+    line: document.getElementById("resort-line"),
+    cash: document.getElementById("cash"),
+    rate: document.getElementById("rate"),
+    mult: document.getElementById("mult"),
+    banner: document.getElementById("banner"),
+    bubble: document.getElementById("bubble"),
+    floaters: document.getElementById("floaters"),
+    spot: document.getElementById("spot"),
+    walk: document.getElementById("walk"),
+    goal: document.getElementById("goal"),
+    hint: document.getElementById("hint"),
+    log: document.getElementById("log"),
+    tablet: document.getElementById("tablet"),
+    tabs: document.getElementById("tablet-tabs"),
+    body: document.getElementById("tablet-body"),
+    brief: document.getElementById("brief"),
+    briefMsg: document.getElementById("brief-msg"),
+    briefSteps: document.getElementById("brief-steps"),
+    briefActions: document.getElementById("brief-actions"),
+    mark: document.getElementById("intro-mark"),
+  };
+
+  let state = loadState();
+  let playerX = startPlace();
+  let targetX = playerX;
+  let driving = false;
+  let seated = !!(state.intro && state.intro.seated && !state.intro.done);
+  let slopeT = 0;
+  let driveDir = 1;
+  let keyGas = false;
+  let gasUntil = 0;
+  let wantSeat = false;
+  let briefSig = "";
+  let tabletOpen = false;
+  let tabletTab = "shop";
+  let spot = null;
+  let flash = 0;
+  let hudSig = "";
+  let lastTick = performance.now();
+  let saveIn = 0;
+  let chartIn = 0;
+  let earnedMark = state.earned;
+  const buckets = [];
+  const flakes = [];
+  const logLines = [];
+  for (let i = 0; i < 36; i++) flakes.push({ x: (i * 47) % W, y: (i * 29) % H, v: 12 + (i % 5) * 4 });
+
+  function rub(n) {
+    return Math.round(n).toLocaleString("ru-RU") + " ₽";
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+  function setupIntro(s) {
+    s.pairs.ski1 = 0;
+    s.cash = 90;
+    s.intro = {
+      done: false,
+      started: false,
+      left: false,
+      seated: false,
+      ups: 0,
+      downs: 0,
+      groomed: false,
+      bought: false,
+      msg: "",
+    };
+    return s;
+  }
+  function loadState() {
+    if (q.get("fresh") === "1") localStorage.removeItem(SAVE);
+    try {
+      const raw = JSON.parse(localStorage.getItem(SAVE) || "null");
+      if (raw && raw.pairs && raw.staff && raw.phase) {
+        if (!raw.intro) raw.intro = { done: true };
+        return raw;
+      }
+    } catch (e) { /* fresh morning */ }
+    return setupIntro(R.freshState());
+  }
+  function startPlace() {
+    if (state.intro && !state.intro.done) return state.intro.seated ? SPOTS[1].x : 0;
+    return state.phase === "groom" ? SPOTS[1].x : 0;
+  }
+  function introOn() { return !!(state.intro && !state.intro.done); }
+  function nearGroomer() { return Math.abs(playerX - SPOTS[1].x) < 0.45; }
+  function persist() {
+    localStorage.setItem(SAVE, JSON.stringify(state));
+  }
+  function say(text) {
+    if (!text) return;
+    logLines.unshift(text);
+    els.log.textContent = logLines.slice(0, 3).join(" · ");
+    const node = document.createElement("span");
+    node.className = "floater";
+    node.textContent = text;
+    els.floaters.appendChild(node);
+    setTimeout(function () { node.remove(); }, 1100);
+  }
+  function take(events) {
+    (events || []).forEach(function (e) {
+      if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "morning") {
+        say(e.text);
+      }
+      if (e.type === "upgrade" || e.type === "open") flash = 0.45;
+      if (e.type === "open") driving = false;
+      if (e.type === "morning") targetX = SPOTS[1].x;
+    });
+    if (tabletOpen) paintTablet();
+    if (spot) paintSpot();
+  }
+
+  function nearestSpot() {
+    let best = SPOTS[0];
+    let bestD = 99;
+    SPOTS.forEach(function (s) {
+      const d = Math.abs(playerX - s.x);
+      if (d < bestD) { best = s; bestD = d; }
+    });
+    return best;
+  }
+  function targetIndex() {
+    let best = 0;
+    let bestD = 99;
+    SPOTS.forEach(function (s, i) {
+      const d = Math.abs(targetX - s.x);
+      if (d < bestD) { best = i; bestD = d; }
+    });
+    return best;
+  }
+  function atCounter() { return Math.abs(playerX) < 0.55; }
+  function worldToScreen(wx) { return Math.round(W / 2 + (wx - playerX) * 96); }
+
+  function act(name, arg) {
+    let events = [];
+    if (introOn() && name !== "sit" && name !== "drive" && name !== "gas" && name !== "open-shop" && name !== "serve") {
+      const skiStep = introStep() === "skis" && name === "pair" && arg === "ski1";
+      if (!skiStep) {
+        say("Сначала утренние шаги");
+        persist();
+        return;
+      }
+    }
+    if (name === "pair") events = R.buyPair(state, arg);
+    else if (name === "lift") events = R.buyLift(state);
+    else if (name === "shop") events = R.buyShop(state);
+    else if (name === "machine") events = R.buyMachine(state);
+    else if (name === "hire") events = R.hire(state, arg);
+    else if (name === "fire") events = R.fire(state, arg);
+    else if (name === "prestige") events = R.prestige(state);
+    else if (name === "serve") events = R.serve(state);
+    else if (name === "drive" || name === "sit") {
+      if (introOn()) sitSnowmobile();
+      else {
+        driving = !driving;
+        if (driving) { targetX = SPOTS[1].x; seated = true; }
+        else seated = false;
+        say(driving ? "Сели на снегоход" : "Слезли со снегохода");
+      }
+    } else if (name === "gas") {
+      gasUntil = performance.now() + 1200;
+    } else if (name === "open-shop") {
+      openShop();
+    }
+    if (name === "pair" && introOn() && arg === "ski1" && (state.pairs.ski1 || 0) > 0) {
+      state.intro.bought = true;
+      state.intro.msg = "Первые лыжи в магазине. Прокат 58 ₽ — цену ставит касса, вы её не назначаете. Откройте магазин.";
+    }
+    take(events);
+    persist();
+  }
+
+  function sitSnowmobile() {
+    if (!nearGroomer()) {
+      targetX = SPOTS[1].x;
+      wantSeat = true;
+      state.intro.msg = atCounter() ? "Выходите из магазина к снегоходу." : "Идёте к снегоходу.";
+      return;
+    }
+    wantSeat = false;
+    seated = true;
+    state.intro.seated = true;
+    state.intro.left = true;
+    state.intro.msg = "Вы на снегоходе. Два раза вверх и два раза вниз. Кнопка «Газ» или W.";
+    say("Сели на снегоход");
+  }
+
+  function openShop() {
+    const i = state.intro;
+    if (!i || i.done) return;
+    if (!i.groomed || (state.pairs.ski1 || 0) < 1) {
+      say("Сначала склон и первые лыжи");
+      return;
+    }
+    state.phase = "open";
+    state.metersLeft = 0;
+    state.dayLeft = R.DAY_OPEN;
+    state.spawnIn = 2.2;
+    i.done = true;
+    seated = false;
+    driving = false;
+    playerX = 0;
+    targetX = 0;
+    flash = 0.45;
+    say("Магазин открыт");
+  }
+
+  function driveLaps(dt, gas) {
+    const i = state.intro;
+    if (!seated || !gas || !i || i.groomed || state.phase !== "groom") return;
+    slopeT += driveDir * dt * 0.9;
+    if (driveDir > 0 && slopeT >= 1) {
+      slopeT = 1;
+      driveDir = -1;
+      i.ups += 1;
+      i.msg = "Вверх " + i.ups + " из 2. Теперь вниз, к магазину.";
+      say("Подъём " + i.ups);
+    } else if (driveDir < 0 && slopeT <= 0) {
+      slopeT = 0;
+      driveDir = 1;
+      i.downs += 1;
+      i.msg = "Вниз " + i.downs + " из 2.";
+      say("Спуск " + i.downs);
+    }
+    const slope = R.RESORTS[state.resort].slope;
+    const progress = Math.min(4, i.ups + i.downs) / 4;
+    state.metersLeft = Math.max(0, slope * (1 - progress));
+    if (i.ups >= 2 && i.downs >= 2) {
+      i.groomed = true;
+      state.metersLeft = 0;
+      i.msg = "Склон готов. Купите первые лыжи в магазин. Цену ставит касса.";
+      say("Склон прикатан");
+    }
+  }
+
+  function introStep() {
+    const i = state.intro;
+    if (!i.left) return "leave";
+    if (!i.seated) return "sit";
+    if (!i.groomed) return "groom";
+    if ((state.pairs.ski1 || 0) < 1) return "skis";
+    return "open";
+  }
+
+  function startBrief() {
+    if (!introOn()) return;
+    state.intro.started = true;
+    state.intro.msg = "Сообщение: «Доброе утро. Магазин закрыт. Цель — внизу экрана.»";
+    briefSig = "";
+    persist();
+  }
+
+  function paintBrief() {
+    if (!els.brief) return;
+    if (!introOn()) {
+      els.brief.hidden = true;
+      if (els.mark) els.mark.hidden = true;
+      return;
+    }
+    if (!state.intro.started) {
+      els.brief.hidden = true;
+      if (els.mark) els.mark.hidden = false;
+      return;
+    }
+    if (els.mark) els.mark.hidden = true;
+    els.brief.hidden = false;
+    const i = state.intro;
+    const step = introStep();
+    els.briefMsg.textContent = i.msg;
+    const sig = [step, i.ups, i.downs, i.msg, state.pairs.ski1 || 0, Math.floor(state.cash)].join("|");
+    if (sig === briefSig) return;
+    briefSig = sig;
+    const items = [
+      ["leave", "Выйти из магазина"],
+      ["sit", "Сесть на снегоход"],
+      ["groom", "Прокатить склон: вверх " + i.ups + "/2 и вниз " + i.downs + "/2"],
+      ["skis", "Купить первые лыжи в магазин"],
+      ["open", "Открыть магазин"],
+    ];
+    const order = items.map(function (it) { return it[0]; });
+    const at = order.indexOf(step);
+    els.briefSteps.innerHTML = items.map(function (it, idx) {
+      const cls = idx < at ? "ok" : (idx === at ? "on" : "");
+      return "<li class=\"" + cls + "\">" + esc(it[1]) + "</li>";
+    }).join("");
+    let actions = "";
+    if (step === "sit") actions = btn("sit", "", "Сесть на снегоход", false);
+    else if (step === "groom") actions = btn("gas", "", "Газ", false);
+    else if (step === "skis") actions = btn("pair", "ski1", "Купить учебные лыжи · 90 ₽", state.cash < 90);
+    else if (step === "open") actions = btn("open-shop", "", "Открыть магазин", false);
+    els.briefActions.innerHTML = actions;
+  }
+
+  function paintWalk() {
+    const here = nearestSpot().id;
+    els.walk.innerHTML = SPOTS.map(function (s) {
+      return '<button type="button" data-go="' + s.id + '" aria-pressed="' + (here === s.id) + '">' + s.name + "</button>";
+    }).join("");
+  }
+
+  function paintHud() {
+    const v = R.view(state);
+    const guest = state.phase === "open" && atCounter() ? state.queue[0] : null;
+    const sig = [
+      state.phase, state.day, Math.floor(state.cash), state.earnedHere | 0,
+      guest ? guest.id : 0, nearestSpot().id, state.groomersWorking || 0, buckets.length,
+      introOn() ? introStep() : "play"
+    ].join("|");
+    els.cash.textContent = rub(state.cash);
+    if (state.phase === "groom" && !introOn()) {
+      els.banner.hidden = false;
+      els.banner.textContent = "Магазин закрыт. Склон " + Math.max(0, Math.ceil(state.metersLeft)) + " м из " + v.slope +
+        ". " + (state.groomersWorking ? "Ратракчики уже едут." : "Подойдите к снегоходу или нажмите G.");
+    } else if (introOn()) {
+      els.banner.hidden = true;
+    }
+    paintBrief();
+    if (sig === hudSig) return;
+    hudSig = sig;
+    els.line.textContent = v.resort.name + " · день " + state.day + (state.phase === "groom" ? " · готовим склон" : " · магазин открыт");
+    const perMin = buckets.length
+      ? buckets.reduce(function (a, b) { return a + b; }, 0) / buckets.length * 15
+      : 0;
+    els.rate.textContent = rub(perMin) + "/мин";
+    els.mult.textContent = "×" + v.mult.toFixed(2);
+    const left = Math.max(0, v.goal - state.earnedHere);
+    const next = v.nextResort;
+    els.goal.textContent = introOn()
+      ? ""
+      : (next
+        ? "До «" + next.name + "»: ещё " + rub(left) + ". Бонус сейчас ×" + v.mult.toFixed(2) + ", после переезда ×" + v.nextMult.toFixed(2) + ". Склон станет " + next.slope + " м."
+        : "Это последняя точка сети. Бонус ×" + v.mult.toFixed(2) + ".");
+    if (state.phase !== "groom") {
+      els.banner.hidden = true;
+      els.banner.textContent = "";
+    }
+    if (guest) {
+      els.bubble.hidden = false;
+      els.bubble.innerHTML = "<strong>" + esc(guest.name) + ", пожалуйста</strong><button type=\"button\" id=\"serve-btn\">Ответить</button>";
+    } else {
+      els.bubble.hidden = true;
+      els.bubble.innerHTML = "";
+    }
+    paintWalk();
+  }
+
+  function row(title, detail, button) {
+    return '<div class="row"><div><b>' + esc(title) + "</b><small>" + detail + "</small></div>" + (button || "") + "</div>";
+  }
+  function btn(actName, arg, label, disabled) {
+    return '<button type="button" data-act="' + actName + '" data-arg="' + esc(arg || "") + '"' + (disabled ? " disabled" : "") + ">" + esc(label) + "</button>";
+  }
+
+  function paintTablet() {
+    const names = [
+      ["shop", "Магазин"],
+      ["chart", "Доход"],
+      ["staff", "Персонал"],
+      ["upgrades", "Улучшения"],
+    ];
+    els.tabs.innerHTML = names.map(function (n) {
+      return '<button type="button" data-tab="' + n[0] + '" aria-pressed="' + (tabletTab === n[0]) + '">' + n[1] + "</button>";
+    }).join("");
+    const v = R.view(state);
+    let html = "";
+    if (tabletTab === "shop") {
+      html = v.gear.map(function (g) {
+        const full = g.own >= g.cap;
+        return row(
+          g.name,
+          "на стойке " + (g.own - g.out) + " · на склоне " + g.out + " · прокат " + rub(g.rent),
+          btn("pair", g.id, full ? "Хватит" : "Купить · " + rub(g.cost), full || state.cash < g.cost)
+        );
+      }).join("");
+      html += row("Пропуск на подъёмник", "билет " + rub(v.passPrice) + " · мест " + state.passes.length + "/" + v.lift.cap, "");
+    } else if (tabletTab === "chart") {
+      const max = Math.max(1, ...buckets);
+      html = "<p>Последние минуты, ₽ за 4 секунды. Сейчас около " + rub(v.rate * 60) + "/мин, если склон открыт.</p>";
+      html += '<div class="chart">' + (buckets.length ? buckets : [0]).map(function (n) {
+        return '<i style="height:' + Math.max(4, Math.round(n / max * 120)) + 'px"></i>';
+      }).join("") + "</div>";
+      html += row("Заработано за всё время", rub(state.earned), "");
+      html += row("На этом курорте", rub(state.earnedHere), "");
+    } else if (tabletTab === "staff") {
+      const jobs = [
+        ["sellers", "Продавцы", "Сами выдают прокат, пропуска и тренеров", state.staff.sellers, v.staffCost.sellers, v.staffCap.sellers],
+        ["trainers", "Тренеры", "Гость платит, если тренер свободен. Урок " + rub(v.trainerPrice), state.staff.trainers, v.staffCost.trainers, v.staffCap.trainers],
+        ["rescuers", "Спасатели", "Патруль на снегоходе и автопремия", state.staff.rescuers, v.staffCost.rescuers, v.staffCap.rescuers],
+        ["groomers", "Ратракчики", v.wage + " ₽ каждое утро. Сами готовят склон", state.staff.groomers, 0, v.staffCap.groomers],
+      ];
+      html = jobs.map(function (j) {
+        const hireLabel = j[0] === "groomers" ? "Нанять · " + v.wage + " ₽/день" : "Нанять · " + rub(j[4]);
+        const buttons = btn("hire", j[0], hireLabel, j[3] >= j[5] || state.cash < j[4]) +
+          (j[3] ? btn("fire", j[0], "Снять", false) : "");
+        return row(j[1] + " · " + j[3], j[2], buttons);
+      }).join("");
+    } else {
+      html = row(v.shop.name, "Окошко растёт вместе с курортом", v.shopCost ? btn("shop", "", "Расширить · " + rub(v.shopCost), state.cash < v.shopCost) : "");
+      html += row(v.machine.name, "Склон " + v.slope + " м. Полный круг примерно " + (isFinite(v.groomSeconds) ? Math.round(v.groomSeconds) + " с" : "—"), v.machineCost ? btn("machine", "", "Современный ратрак · " + rub(v.machineCost), state.cash < v.machineCost) : "");
+      html += row(v.lift.name, "Мест на склоне: " + v.lift.cap + (v.nextLift ? ". Дальше «" + v.nextLift.name + "»" : ""), v.liftCost ? btn("lift", "", "Улучшить · " + rub(v.liftCost), state.cash < v.liftCost) : "");
+      if (v.nextResort) {
+        const ready = R.canPrestige(state);
+        html += row(
+          "Переезд в «" + v.nextResort.name + "»",
+          "Бонус ×" + v.mult.toFixed(2) + " → ×" + v.nextMult.toFixed(2) + ". Склон " + v.slope + " → " + v.nextResort.slope + " м. Касса начнётся заново, бонус останется.",
+          btn("prestige", "", ready ? "Переехать" : "Ещё " + rub(Math.max(0, v.goal - state.earnedHere)), !ready)
+        );
+      }
+      html += "<ul class=\"ach\">" + R.ACHIEVEMENTS.map(function (a) {
+        const on = !!state.ach[a.id];
+        return '<li class="' + (on ? "on" : "") + '">' + (on ? "★ " : "· ") + esc(a.text) + "</li>";
+      }).join("") + "</ul>";
+    }
+    els.body.innerHTML = html;
+  }
+
+  function paintSpot() {
+    const v = R.view(state);
+    if (spot === "groomer") {
+      const drivingLabel = driving ? "Остановить" : (state.phase === "groom" ? "Ратрачить" : "Техника на месте");
+      els.spot.hidden = false;
+      els.spot.innerHTML =
+        "<h2>" + esc(v.machine.name) + "</h2>" +
+        "<p>Склон " + v.slope + " м. Осталось " + Math.max(0, Math.ceil(state.metersLeft)) + " м. Ратракчиков сегодня: " + (state.groomersWorking || 0) + ".</p>" +
+        (state.phase === "groom" ? '<button type="button" class="primary" data-act="drive">' + drivingLabel + "</button>" : "") +
+        (v.machineCost ? '<button type="button" class="primary" data-act="machine"' + (state.cash < v.machineCost ? " disabled" : "") + ">Купить современный ратрак · " + rub(v.machineCost) + "</button>" : "<p>Ратрак уже современный.</p>") +
+        '<button type="button" data-act="close-spot">Отойти</button>';
+    } else if (spot === "lift") {
+      els.spot.hidden = false;
+      els.spot.innerHTML =
+        "<h2>" + esc(v.lift.name) + "</h2>" +
+        "<p>Сейчас " + v.lift.cap + " мест. Пропуск стоит " + rub(v.passPrice) + ".</p>" +
+        (v.liftCost ? '<button type="button" class="primary" data-act="lift"' + (state.cash < v.liftCost ? " disabled" : "") + ">Улучшить до «" + esc(v.nextLift.name) + "» · " + rub(v.liftCost) + "</button>" : "<p>Подъёмник уже скоростной.</p>") +
+        '<button type="button" data-act="close-spot">Отойти</button>';
+    } else {
+      els.spot.hidden = true;
+      els.spot.innerHTML = "";
+    }
+  }
+
+  function openTablet(on) {
+    tabletOpen = on;
+    els.tablet.hidden = !on;
+    if (on) paintTablet();
+  }
+
+  function px(x, y, w, h, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x | 0, y | 0, w | 0, h | 0);
+  }
+
+  const GLYPH = {
+    L: ["#..", "#..", "#..", "#..", "###"],
+    E: ["###", "#..", "##.", "#..", "###"],
+    T: ["###", ".#.", ".#.", ".#.", ".#."],
+    I: ["#", "#", "#", "#", "#"],
+    S: [".##", "#..", ".#.", "..#", "##."],
+    N: ["#.#", "##.", "#.#", "#.#", "#.#"],
+    O: [".#.", "#.#", "#.#", "#.#", ".#."],
+    W: ["#.#", "#.#", "###", "#.#", "#.#"],
+    " ": ["..", "..", "..", "..", ".."],
+  };
+  function drawSign(text, x, y, scale, color) {
+    let cx = x;
+    for (let i = 0; i < text.length; i++) {
+      const g = GLYPH[text[i]] || GLYPH[" "];
+      for (let row = 0; row < g.length; row++) {
+        for (let col = 0; col < g[row].length; col++) {
+          if (g[row][col] === "#") px(cx + col * scale, y + row * scale, scale, scale, color);
+        }
+      }
+      cx += (g[0].length + 1) * scale;
+    }
+  }
+
+  const hit = { guest: null, machine: null, lift: null, kiosk: null, injured: [] };
+
+  function lampColor() {
+    if (flash > 0) return "#e23e8c";
+    return state.phase === "open" ? "#ffb15a" : "#8a5a30";
+  }
+
+  function drawVista(x, y, w, h, near) {
+    const resort = R.RESORTS[state.resort];
+    const skyH = Math.max(28, Math.round(h * (near ? 0.46 : 0.4)));
+    px(x, y, w, h, "#d7e6f2");
+    px(x, y, w, skyH, "#243044");
+    px(x, y, w, Math.round(skyH * 0.42), "#1a2433");
+    for (let i = 0; i < 7; i++) {
+      px(x + 8 + (i * 41) % Math.max(8, w - 12), y + 4 + (i * 7) % Math.max(4, skyH - 8), 1, 1, "#f7fbfe");
+    }
+    const base = y + skyH;
+    const mx = x + Math.round(w * 0.28);
+    if (resort.fuji) {
+      px(mx, base - 6, Math.round(w * 0.5), 8, "#d5e2ef");
+      px(mx + 12, base - 20, Math.round(w * 0.34), 16, "#eef3f8");
+      px(mx + 24, base - 34, Math.round(w * 0.16), 16, "#ffffff");
+      px(mx + 30, base - 22, 8, 18, "#9eb0c4");
+    } else if (resort.id === "sochi") {
+      px(x, base - 4, w, 6, "#1d4c66");
+      px(x + 8, base - 18, Math.round(w * 0.4), 16, "#31485a");
+      px(x + Math.round(w * 0.42), base - 26, Math.round(w * 0.36), 22, "#3d5568");
+    } else if (resort.id === "alps" || resort.id === "aspen") {
+      px(x + 6, base - 18, Math.round(w * 0.28), 18, "#d5e0ea");
+      px(x + Math.round(w * 0.3), base - 30, Math.round(w * 0.22), 30, "#f4f8fb");
+      px(x + Math.round(w * 0.55), base - 16, Math.round(w * 0.3), 16, "#c5d4e2");
+    } else {
+      px(x + 12, base - 14, Math.round(w * 0.46), 14, "#9aafc2");
+      px(x + Math.round(w * 0.36), base - 22, Math.round(w * 0.34), 22, "#d5e2ef");
+    }
+    px(x + 6, base - 16, 5, 16, "#1e3a32");
+    px(x + 2, base - 10, 12, 3, "#245445");
+    px(x + w - 16, base - 14, 4, 14, "#1e3a32");
+    px(x, base, w, h - skyH, "#d5e4f2");
+    px(x, base + Math.round((h - skyH) * 0.5), w, h, "#e7f1f8");
+    for (let i = 0; i < 6; i++) px(x + 10 + i * Math.round(w / 7), base + 8 + (i % 3) * 4, 8, 1, "#b7c9da");
+    const pole = x + Math.round(w * 0.58);
+    px(pole, y + 6, 2, base - y - 4, "#3a4454");
+    px(x + 6, base - 4, w - 12, 1, "#2c3440");
+    const chairs = near ? 4 : 3;
+    for (let i = 0; i < chairs; i++) px(x + 16 + i * Math.round((w - 24) / chairs), base - 2, near ? 7 : 4, near ? 5 : 3, i % 2 ? "#e23e8c" : "#ffb15a");
+    const people = state.rentals.length + state.passes.length;
+    const shown = Math.min(near ? 6 : 4, people);
+    hit.injured = [];
+    for (let i = 0; i < shown; i++) {
+      const sx = x + 18 + ((i * 29 + Math.floor(state.time * (near ? 22 : 10))) % Math.max(20, w - 36));
+      const sy = base + 6 + (i % 3) * (near ? 8 : 5);
+      px(sx, sy, near ? 3 : 2, near ? 5 : 3, i % 2 ? "#243044" : "#e23e8c");
+      px(sx - 2, sy + 2, near ? 7 : 5, 1, "#243044");
+    }
+    state.injuries.forEach(function (inj, idx) {
+      const sx = x + 20 + Math.round(inj.x * (w - 40));
+      const sy = base + 10;
+      const blink = Math.floor(state.time * 4) % 2 === 0 ? "#e23e8c" : "#ffd0e6";
+      px(sx, sy, near ? 10 : 7, 3, blink);
+      px(sx + 6, sy - 2, 3, 3, "#2a211c");
+      hit.injured.push({ id: inj.id, x: sx - 2, y: sy - 4, w: 16, h: 10 });
+    });
+    if (near) {
+      flakes.forEach(function (f) {
+        if (f.x >= x && f.x < x + w && f.y >= y && f.y < y + h) px(f.x, f.y, 1, 1, "#f7fbfe");
+      });
+    }
+  }
+
+  function drawGuest(x, y) {
+    px(x + 8, y, 14, 12, "#2a211c");
+    px(x + 10, y + 10, 10, 8, "#f0c2a8");
+    px(x + 12, y + 13, 2, 2, "#2a211c");
+    px(x + 16, y + 13, 2, 2, "#2a211c");
+    px(x + 4, y + 18, 22, 28, "#e23e8c");
+    px(x + 4, y + 18, 22, 4, "#ffb15a");
+    px(x, y + 22, 5, 14, "#e23e8c");
+    px(x + 25, y + 22, 5, 14, "#e23e8c");
+    px(x + 6, y + 46, 6, 12, "#243044");
+    px(x + 16, y + 46, 6, 12, "#243044");
+    hit.guest = { x: x, y: y, w: 32, h: 60 };
+  }
+
+  function drawKiosk(x, y, w, h) {
+    px(x, y + 10, w, h - 10, "#5c3a2c");
+    px(x - 4, y + 8, w + 8, 6, "#3a241c");
+    px(x + 4, y, w - 8, 10, "#6b4032");
+    const win = state.phase === "open" ? "#ffb15a" : "#6a5038";
+    px(x + 10, y + 22, w - 20, Math.max(12, h - 48), "#1a2433");
+    px(x + 14, y + 26, w - 28, Math.max(8, h - 58), win);
+    if (state.phase === "open") px(x + 18, y + 30, 6, 8, "#ffe0a8");
+    px(x + 8, y + h - 22, 10, 18, "#3a241c");
+    px(x + 6, y - 8, w - 12, 10, "#2a211c");
+    drawSign("LET IT SNOW", x + 8, y - 6, 1, "#ffb15a");
+    hit.kiosk = { x: x, y: y, w: w, h: h };
+  }
+
+  function drawSnowmobile(x, y, big) {
+    const body = state.machine ? "#d5e4ef" : "#d4652a";
+    const dark = state.machine ? "#4a6678" : "#8a3a16";
+    const s = big ? 1 : 0.55;
+    const bw = Math.round(150 * s);
+    const bh = Math.round(36 * s);
+    px(x, y, bw, bh, body);
+    px(x + Math.round(8 * s), y - Math.round(16 * s), Math.round(70 * s), Math.round(16 * s), dark);
+    px(x + Math.round(18 * s), y - Math.round(28 * s), Math.round(36 * s), Math.round(14 * s), "#2a3138");
+    px(x + Math.round(bw - 28 * s), y + Math.round(6 * s), Math.round(18 * s), Math.round(12 * s), driving ? "#ffe0a8" : "#c9a24a");
+    px(x + Math.round(10 * s), y + bh, Math.round(bw - 16 * s), Math.round(14 * s), "#1c2128");
+    px(x + Math.round(16 * s), y + bh + Math.round(4 * s), Math.round(18 * s), Math.round(8 * s), "#3a4048");
+    px(x + bw - Math.round(36 * s), y + bh + Math.round(4 * s), Math.round(18 * s), Math.round(8 * s), "#3a4048");
+    px(x + Math.round(78 * s), y - Math.round(8 * s), Math.round(34 * s), Math.round(8 * s), "#241c18");
+    if (big) {
+      px(x + 118, y - 6, 8, 22, "#3a241c");
+      px(x + 108, y + 8, 22, 6, "#3a241c");
+      px(x + 96, y + 4, 16, 12, "#c45c4a");
+      px(x + 96, y + 4, 16, 3, "#e23e8c");
+    }
+    hit.machine = { x: x, y: y - Math.round(30 * s), w: bw + 8, h: bh + Math.round(48 * s) };
+  }
+
+  function drawInside() {
+    const wall = [58, 46, 34, 24][state.shop] || 40;
+    px(0, 0, W, H, "#3a241c");
+    px(0, 0, W, 16, "#2a1a14");
+    px(0, 6, W, 3, "#5c3a2c");
+    px(0, 0, wall, H, "#4a3024");
+    px(W - wall, 0, wall, H, "#4a3024");
+    px(8, 28, 6, 70, "#2f6fad");
+    px(16, 28, 4, 70, "#c4374a");
+    px(6, 24, 18, 4, "#2a211c");
+    px(10, 40, 8, 14, "#e23e8c");
+    px(W - wall + 8, 36, wall - 16, 8, "#6b4032");
+    px(W - wall + 12, 24, 8, 8, "#f0c2a8");
+    px(W - wall + 24, 24, 8, 8, "#ffb15a");
+    px(W - wall + 10, 52, 16, 10, "#241c18");
+    px(W - wall + 12, 54, 3, 3, "#e23e8c");
+
+    const wx = wall + 8;
+    const wy = 18;
+    const ww = W - wall * 2 - 16;
+    const wh = 58;
+    px(wx - 6, wy - 6, ww + 12, wh + 12, "#6b4032");
+    px(wx - 3, wy - 3, ww + 6, wh + 6, "#3a241c");
+    drawVista(wx, wy, ww, wh, false);
+    flakes.forEach(function (f) {
+      if (f.x >= wx && f.x < wx + ww && f.y >= wy && f.y < wy + wh) px(f.x, f.y, 1, 1, "#f7fbfe");
+    });
+    if (state.phase === "groom") {
+      for (let y = wy + 2; y < wy + wh - 2; y += 8) px(wx, y, ww, 5, "#6a5344");
+    } else {
+      px(wx, wy, 10, 6, "#f7fbfe");
+      px(wx + ww - 12, wy + 4, 8, 4, "#f7fbfe");
+    }
+    px(wx + 8, wy - 14, 92, 10, "#2a211c");
+    drawSign("LET IT SNOW", wx + 12, wy - 12, 1, "#ffb15a");
+    drawShopFloor();
+
+    px(0, 136, W, 80, "#5a3828");
+    px(0, 136, W, 6, "#7a4e36");
+    for (let i = 0; i < 8; i++) px(12, 148 + i * 7, W - 24, 1, "#4a2c1e");
+    const lamp = lampColor();
+    px(wall + 10, 112, 3, 28, "#3a241c");
+    px(wall, 100, 28, 16, lamp);
+    px(wall + 4, 104, 20, 8, "#ffe0a8");
+    px(wall + 8, 136, 12, 5, "#c47a32");
+    px(wall + 46, 146, 16, 10, "#c9a24a");
+    px(wall + 48, 144, 4, 4, "#ffe0a8");
+    px(wall + 78, 150, 22, 8, "#f4f0e6");
+    px(wall + 80, 152, 18, 1, "#e23e8c");
+    px(wall + 108, 142, 10, 12, "#f0c2a8");
+    px(wall + 110, 138, 6, 4, "#ffffff");
+    px(W - wall - 70, 148, 40, 6, "#2f6fad");
+    px(W - wall - 66, 146, 32, 2, "#c4374a");
+    px(18, 186, 40, 20, "#c45c4a");
+    px(18, 186, 40, 5, "#e23e8c");
+    px(W - 58, 188, 40, 18, "#c45c4a");
+    px(W - 58, 188, 40, 4, "#e23e8c");
+    hit.machine = null;
+    hit.lift = null;
+  }
+
+  function drawShopFloor() {
+    px(0, 84, W, 52, "#6a4a38");
+    px(0, 84, W, 3, "#8a6248");
+    px(24, 108, 84, 8, "#6b4032");
+    px(30, 116, 6, 12, "#3a241c");
+    px(96, 116, 6, 12, "#3a241c");
+    px(46, 88, 12, 8, "#f0c2a8");
+    px(42, 96, 22, 14, "#3d6ea8");
+    px(44, 110, 8, 4, "#2a211c");
+    px(64, 112, 8, 4, "#c9a24a");
+    px(248, 86, 4, 40, "#2a211c");
+    px(268, 86, 4, 40, "#2a211c");
+    px(244, 94, 32, 3, "#2f6fad");
+    px(244, 104, 32, 3, "#c4374a");
+    px(244, 114, 32, 3, "#2f6fad");
+    px(292, 90, 10, 34, "#e23e8c");
+    px(294, 92, 6, 30, "#ffb15a");
+    px(wallSafe(), 100, 16, 28, "#241c18");
+    if (state.phase === "open" && state.queue.length) drawGuest(156, 68);
+    else hit.guest = null;
+  }
+
+  function wallSafe() {
+    return ([58, 46, 34, 24][state.shop] || 40) + 6;
+  }
+
+  function drawDrive() {
+    drawVista(0, 0, W, H, true);
+    if (driveDir < 0) drawKiosk(150, 48, 120, 80);
+    px(48, 108, 14, 36, "#3a241c");
+    px(318, 108, 14, 36, "#3a241c");
+    px(36, 128, 308, 10, "#2a211c");
+    px(120, 136, 144, 22, state.machine ? "#d5e4ef" : "#d4652a");
+    px(132, 140, 28, 8, "#ffe0a8");
+    px(8, 146, 36, 16, "#c45c4a");
+    px(340, 146, 36, 16, "#c45c4a");
+    hit.machine = null;
+    hit.guest = null;
+    hit.lift = null;
+    hit.kiosk = null;
+  }
+
+  function drawBySnowmobile() {
+    drawVista(0, 0, W, H, true);
+    drawKiosk(250, 78, 118, 92);
+    drawSnowmobile(12, 118, true);
+    px(200, 196, 16, 8, "#3a241c");
+    px(230, 198, 16, 8, "#3a241c");
+    px(198, 190, 18, 8, "#c45c4a");
+    px(228, 192, 18, 8, "#c45c4a");
+    if (Math.abs(playerX - SPOTS[1].x) < 0.45) px(hit.machine.x, hit.machine.y - 3, hit.machine.w, 2, "#e23e8c");
+    hit.guest = null;
+    hit.lift = null;
+  }
+
+  function drawAtLift() {
+    drawVista(0, 0, W, H, true);
+    drawKiosk(8, 96, 86, 70);
+    drawSnowmobile(96, 150, false);
+    px(168, 36, 16, 130, "#4d5968");
+    px(188, 36, 16, 130, "#3a4454");
+    px(160, 28, 52, 12, "#2a3138");
+    px(176, 18, 8, 14, "#6a5344");
+    px(40, 48, 250, 2, "#2c3440");
+    for (let i = 0; i < 5; i++) px(70 + i * 42, 50, 10, 8, i % 2 ? "#e23e8c" : "#ffb15a");
+    px(150, 158, 70, 8, "#6b4032");
+    px(176, 200, 18, 10, "#3a241c");
+    px(210, 202, 18, 10, "#3a241c");
+    hit.lift = { x: 150, y: 18, w: 80, h: 160 };
+    if (Math.abs(playerX - SPOTS[2].x) < 0.45) px(150, 16, 80, 2, "#e23e8c");
+    hit.guest = null;
+  }
+
+  function draw() {
+    if (!world) return;
+    const here = nearestSpot().id;
+    world.frame({
+      mode: seated && introOn() ? "drive" : here,
+      driveDir: driveDir,
+      phase: state.phase,
+      queue: state.queue.length,
+      injuries: state.injuries,
+      machine: !!state.machine,
+      name: (state.baseName || "Прокат").trim() || "Прокат",
+    });
+  }
+
+  function step(now) {
+    const dt = Math.min(0.25, (now - lastTick) / 1000) * speed;
+    lastTick = now;
+    if (dt > 0) {
+      const toward = targetX - playerX;
+      if (Math.abs(toward) > 0.02) playerX += Math.sign(toward) * Math.min(Math.abs(toward), dt * 1.7);
+      else playerX = targetX;
+      if (wantSeat && introOn() && nearGroomer()) sitSnowmobile();
+      if (introOn() && !state.intro.left && !atCounter()) {
+        state.intro.left = true;
+        state.intro.msg = "Вы вышли из магазина. Сядьте на снегоход.";
+      }
+      if (auto && state.phase === "groom" && !introOn()) driving = true;
+      const gas = keyGas || gasUntil > now;
+      if (introOn()) driveLaps(dt, gas);
+      const events = R.tick(state, dt, {
+        drive: introOn() ? false : driving,
+        serve: auto && !(state.staff.sellers > 0),
+      });
+      if (introOn() && state.phase === "open") state.phase = "groom";
+      take(events);
+      if (auto && state.phase === "open") {
+        const suggestion = R.suggest(state);
+        if (suggestion) take(R.applyAction(state, suggestion));
+      }
+      flakes.forEach(function (f) {
+        f.y += f.v * dt;
+        f.x += dt * 6;
+        if (f.y > H) { f.y = 0; f.x = Math.random() * W; }
+        if (f.x > W) f.x = 0;
+      });
+      if (flash > 0) flash -= dt;
+      chartIn += dt;
+      if (chartIn >= 4) {
+        buckets.push(Math.max(0, state.earned - earnedMark));
+        if (buckets.length > 24) buckets.shift();
+        earnedMark = state.earned;
+        chartIn = 0;
+      }
+      saveIn += dt;
+      if (saveIn > 2) { persist(); saveIn = 0; }
+    }
+    paintHud();
+    draw();
+    requestAnimationFrame(step);
+  }
+
+  function fit() {
+    const stage = document.getElementById("stage");
+    const maxW = stage.clientWidth - 24;
+    const maxH = Math.max(200, window.innerHeight * 0.58);
+    const s = Math.min(maxW / W, maxH / H);
+    const cssW = Math.max(480, Math.floor(W * s));
+    const cssH = Math.max(270, Math.floor(H * s));
+    canvas.style.width = cssW + "px";
+    canvas.style.height = cssH + "px";
+    if (world) world.resize(cssW, cssH);
+  }
+
+  function canvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) / rect.width * W,
+      y: (e.clientY - rect.top) / rect.height * H,
+    };
+  }
+
+  function inside(box, p) {
+    return !!box && p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h;
+  }
+
+  canvas.addEventListener("click", function (e) {
+    if (tabletOpen || !world) return;
+    const picked = world.pick(e.clientX, e.clientY);
+    if (!picked) return;
+    if (picked.kind === "injured") {
+      take(R.help(state, picked.id));
+      persist();
+      return;
+    }
+    if (picked.kind === "guest" && state.phase === "open") {
+      take(R.serve(state));
+      persist();
+      return;
+    }
+    if (picked.kind === "machine") {
+      if (introOn()) { act("sit"); return; }
+      if (nearestSpot().id !== "groomer") targetX = SPOTS[1].x;
+      else { spot = "groomer"; paintSpot(); }
+      return;
+    }
+    if (picked.kind === "lift") {
+      if (nearestSpot().id !== "lift") targetX = SPOTS[2].x;
+      else { spot = "lift"; paintSpot(); }
+      return;
+    }
+    if (picked.kind === "shop" && nearestSpot().id !== "counter") targetX = SPOTS[0].x;
+  });
+
+  document.body.addEventListener("click", function (e) {
+    const t = e.target;
+    if (t.id === "intro-go") { startBrief(); return; }
+    if (t.id === "serve-btn") { take(R.serve(state)); persist(); return; }
+    if (t.id === "tab-btn") { openTablet(!tabletOpen); return; }
+    if (t.id === "tablet-close") { openTablet(false); return; }
+    if (t.dataset && t.dataset.tab) { tabletTab = t.dataset.tab; paintTablet(); return; }
+    if (t.dataset && t.dataset.go) {
+      const found = SPOTS.filter(function (s) { return s.id === t.dataset.go; })[0];
+      if (!found) return;
+      if (Math.abs(playerX - found.x) < 0.2 && (found.id === "groomer" || found.id === "lift")) {
+        if (introOn() && found.id === "groomer") act("sit");
+        else { spot = found.id; paintSpot(); }
+      } else {
+        targetX = found.x;
+        spot = null;
+        paintSpot();
+      }
+      return;
+    }
+    if (t.dataset && t.dataset.act) {
+      if (t.dataset.act === "close-spot") { spot = null; paintSpot(); return; }
+      act(t.dataset.act, t.dataset.arg);
+      return;
+    }
+    if (t.id === "reset") {
+      if (window.confirm("Начать заново? Прогресс сотрётся.")) {
+        localStorage.removeItem(SAVE);
+        state = setupIntro(R.freshState());
+        playerX = 0;
+        targetX = 0;
+        driving = false;
+        seated = false;
+        wantSeat = false;
+        slopeT = 0;
+        driveDir = 1;
+        briefSig = "";
+        hudSig = "";
+        buckets.length = 0;
+        persist();
+      }
+    }
+  });
+
+  window.addEventListener("keydown", function (e) {
+    const key = e.key.toLowerCase();
+    if (key === "tab") {
+      e.preventDefault();
+      openTablet(!tabletOpen);
+      return;
+    }
+    if (key === "escape") { openTablet(false); spot = null; paintSpot(); return; }
+    if (key === "a" || key === "arrowleft") targetX = SPOTS[Math.max(0, targetIndex() - 1)].x;
+    if (key === "d" || key === "arrowright") targetX = SPOTS[Math.min(SPOTS.length - 1, targetIndex() + 1)].x;
+    if ((key === "w" || key === "arrowup") && introOn() && seated) {
+      keyGas = true;
+      e.preventDefault();
+    }
+    if (key === "g") act(introOn() ? "sit" : "drive");
+    if (key === "e") {
+      if (introOn() && nearGroomer()) act("sit");
+      else {
+        const here = nearestSpot();
+        if (here.id === "groomer" || here.id === "lift") { spot = here.id; paintSpot(); }
+        else if (state.queue[0]) act("serve");
+      }
+    }
+    if (key === " " && atCounter()) { e.preventDefault(); act("serve"); }
+  });
+
+  window.addEventListener("keyup", function (e) {
+    const key = e.key.toLowerCase();
+    if (key === "w" || key === "arrowup") keyGas = false;
+  });
+
+  window.addEventListener("resize", fit);
+  if (auto && introOn()) {
+    state.intro.done = true;
+    if ((state.pairs.ski1 || 0) < 1) state.pairs.ski1 = 1;
+    playerX = state.phase === "groom" ? SPOTS[1].x : 0;
+    targetX = playerX;
+  }
+  world = window.ShopWorld && window.ShopWorld.create(canvas);
+  fit();
+  paintHud();
+  requestAnimationFrame(step);
+
+  window.SNOW = {
+    get state() { return state; },
+    view: function () { return R.view(state); },
+    act: act,
+    go: function (id) {
+      const found = SPOTS.filter(function (s) { return s.id === id; })[0];
+      if (found) targetX = found.x;
+    },
+    get playerX() { return playerX; },
+    set driving(v) { driving = !!v; },
+    get driving() { return driving; },
+    get seated() { return seated; },
+    holdGas: function (v) { keyGas = !!v; },
+    stepName: function () { return introOn() ? introStep() : "play"; },
+    openTablet: openTablet,
+  };
+})();
