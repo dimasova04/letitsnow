@@ -46,7 +46,7 @@
   };
 
   let state = loadState();
-  const EYE = 1.62;
+  const EYE = 1.7;
   const WALK = 3.4;
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
   const TABLE = { x: -1.55, z: 2.35 };
@@ -210,6 +210,14 @@
     if (Math.abs(x) <= 22 && z <= -0.5 && z >= SLOPE_RECT.z1) return true;
     return false;
   }
+  // White strips and the percent start only once the lift slope has risen.
+  // The flat yard, the shop apron and the road stay at ground 0 and do not count.
+  const GROOM_RISE = 0.45;
+  function onGroom(x, z) {
+    if (x < SLOPE_RECT.x0 || x > SLOPE_RECT.x1) return false;
+    if (z < SLOPE_RECT.z0 || z > SLOPE_RECT.z1) return false;
+    return groundY(x, z) >= GROOM_RISE;
+  }
   function resetPass() {
     strips = [];
     bladeDown = false;
@@ -235,7 +243,19 @@
     const dx = (SLOPE_RECT.x1 - SLOPE_RECT.x0) / cols;
     const dz = (SLOPE_RECT.z1 - SLOPE_RECT.z0) / rows;
     const cells = new Uint8Array(cols * rows);
+    const live = new Uint8Array(cols * rows);
+    let total = 0;
     let n = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = SLOPE_RECT.x0 + (c + 0.5) * dx;
+        const z = SLOPE_RECT.z0 + (r + 0.5) * dz;
+        if (!onGroom(x, z)) continue;
+        live[r * cols + c] = 1;
+        total += 1;
+      }
+    }
+    if (!total) return 0;
     for (let s = 0; s < strips.length; s++) {
       const strip = strips[s];
       const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - SLOPE_RECT.x0) / dx));
@@ -245,25 +265,48 @@
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const i = r * cols + c;
-          if (!cells[i]) { cells[i] = 1; n += 1; }
+          if (!live[i] || cells[i]) continue;
+          cells[i] = 1;
+          n += 1;
         }
       }
     }
-    return n / (cols * rows);
+    return n / total;
+  }
+  function clipToGroom(piece) {
+    let x0 = piece.x - piece.w / 2;
+    let x1 = piece.x + piece.w / 2;
+    let z0 = piece.z - piece.l / 2;
+    let z1 = piece.z + piece.l / 2;
+    x0 = Math.max(x0, SLOPE_RECT.x0);
+    x1 = Math.min(x1, SLOPE_RECT.x1);
+    z0 = Math.max(z0, SLOPE_RECT.z0);
+    z1 = Math.min(z1, SLOPE_RECT.z1);
+    const cx = (x0 + x1) / 2;
+    let guard = 0;
+    while (z1 - z0 > 0.12 && groundY(cx, z1) < GROOM_RISE && guard < 40) {
+      z1 -= 0.15;
+      guard += 1;
+    }
+    if (x1 - x0 < 0.08 || z1 - z0 < 0.08) return null;
+    if (groundY(cx, (z0 + z1) / 2) < GROOM_RISE) return null;
+    return { x: cx, z: (z0 + z1) / 2, w: x1 - x0, l: z1 - z0 };
   }
   function stampStrip(dist) {
+    if (!onGroom(drivePose.x, drivePose.z)) return;
     const width = R.machineStats(state).width;
     const alongZ = Math.abs(Math.cos(drivePose.yaw)) >= Math.abs(Math.sin(drivePose.yaw));
-    const piece = alongZ
+    const piece = clipToGroom(alongZ
       ? { x: drivePose.x, z: drivePose.z, w: width, l: Math.max(0.35, dist) }
-      : { x: drivePose.x, z: drivePose.z, w: Math.max(0.35, dist), l: width };
+      : { x: drivePose.x, z: drivePose.z, w: Math.max(0.35, dist), l: width });
+    if (!piece) return;
     const last = strips[strips.length - 1];
     if (last && Math.abs(last.w - piece.w) < 0.08 && Math.abs(last.x - piece.x) < Math.max(0.25, width * 0.35)) {
       const z0 = Math.min(last.z - last.l / 2, piece.z - piece.l / 2);
       const z1 = Math.max(last.z + last.l / 2, piece.z + piece.l / 2);
       if (z1 - z0 <= last.l + piece.l + 0.35) {
-        last.z = (z0 + z1) / 2;
-        last.l = Math.max(0.35, z1 - z0);
+        const grown = clipToGroom({ x: last.x, z: (z0 + z1) / 2, w: last.w, l: Math.max(0.35, z1 - z0) });
+        if (grown) { last.x = grown.x; last.z = grown.z; last.w = grown.w; last.l = grown.l; }
         return;
       }
     }
@@ -271,8 +314,8 @@
       const x0 = Math.min(last.x - last.w / 2, piece.x - piece.w / 2);
       const x1 = Math.max(last.x + last.w / 2, piece.x + piece.w / 2);
       if (x1 - x0 <= last.w + piece.w + 0.35) {
-        last.x = (x0 + x1) / 2;
-        last.w = Math.max(0.35, x1 - x0);
+        const grown = clipToGroom({ x: (x0 + x1) / 2, z: last.z, w: Math.max(0.35, x1 - x0), l: last.l });
+        if (grown) { last.x = grown.x; last.z = grown.z; last.w = grown.w; last.l = grown.l; }
         return;
       }
     }
@@ -990,8 +1033,7 @@
         else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
         else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
         const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
-        const onRun = drivePose.x >= SLOPE_RECT.x0 && drivePose.x <= SLOPE_RECT.x1 && drivePose.z >= SLOPE_RECT.z0 && drivePose.z <= SLOPE_RECT.z1;
-        if (bladeDown && onRun && moved > 0.04) stampStrip(moved);
+        if (bladeDown && onGroom(ox, oz) && onGroom(drivePose.x, drivePose.z) && moved > 0.04) stampStrip(moved);
       } else {
         let fwd = 0;
         let strafe = 0;

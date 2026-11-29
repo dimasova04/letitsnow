@@ -554,12 +554,13 @@
         let rx = typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3;
         const rz = typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4;
         const ry = typeof r.yaw === "number" ? r.yaw : 0;
-        // Фаза up: гость стоит на снегу и держит жердь одноместной шайбы —
-        // подтягиваем к линии каната (x ≈ 1.35), разворачиваем лицом к
-        // подножию и гасим покачивание (SYNC.md: шайба, не кресло).
+        // Фаза up: гость едет вверх вдоль каната рабочего подъёмника на горе
+        // (SYNC.md «Игровая полоса»: линия lift_line, x ≈ 18) — подтягиваем
+        // к линии, ставим на снег по профилю склона, разворачиваем лицом к
+        // подножию и гасим покачивание.
         const riding = ph === "up";
-        if (riding) rx = 1.35 + (rx - 1.35) * 0.3;
-        fig.position.set(rx, 0, rz);
+        if (riding) rx = 18 + (rx - 18) * 0.35;
+        fig.position.set(rx, snowY(rx, rz), rz);
         fig.rotation.y = ry + (riding ? Math.PI : 0);
         if (fig.userData.tow) fig.userData.tow.visible = riding;
         // Фаза down: лёгкий наклон вниз по склону.
@@ -579,7 +580,7 @@
       const sk = slopeSkier([0x2f6fad, 0xc4374a, 0x3d6b4f][i]);
       sk.userData.p = i / 3;
       sk.userData.speed = 0.055 + i * 0.012;
-      sk.userData.lane = -4.5 + i * 2.6;
+      sk.userData.lane = 6 + i * 4; // фоновые лыжники катают по горному склону (x 6…14)
       skiers.push(sk);
       scene.add(sk);
     }
@@ -830,10 +831,9 @@
         const indoors = (opts.camera.z > 0.35 && Math.abs(opts.camera.x) < 4.2) ||
           (opts.camera.x > 4.3 && opts.camera.x < 10 && opts.camera.z > 0.1 && opts.camera.z < 5.1);
         const back = indoors ? 1.15 : 5.4;
-        const extra = indoors ? 0.55 : 2.8;
         const lx = -Math.sin(yaw);
         const lz = -Math.cos(yaw);
-        camera.position.set(opts.camera.x - lx * back, (opts.camera.y || 1.62) + extra, opts.camera.z - lz * back);
+        camera.position.set(opts.camera.x - lx * back, opts.camera.y || 1.7, opts.camera.z - lz * back);
         camera.rotation.order = "YXZ";
         camera.rotation.set(pitch, yaw, 0);
       } else {
@@ -928,21 +928,8 @@
         fbBlade.rotation.z = -0.35 - 0.2 * bladeT;
         fbBlade.position.y = 0.4 - 0.1 * bladeT;
       }
-      // Полоса раскатки: ширина groomWidth в метрах, иначе по уровню машины.
-      // В режиме поездки её заменяют полосы opts.strips.
-      let groomW = 0;
-      if (typeof opts.groomWidth === "number" && opts.groomWidth > 0) {
-        groomW = opts.groomWidth;
-      } else if (hasLevel) {
-        groomW = GROOM_WIDTH_BY_LEVEL[machineActiveLevel];
-      }
-      if (groomW > 0 && !drive) {
-        corduroy.visible = true;
-        corduroy.scale.x = groomW;
-        corduroy.material.map.repeat.x = Math.max(1, Math.round(groomW / 0.25));
-      } else {
-        corduroy.visible = false;
-      }
+      // Плоская кордурой-плоскость лежала на дворе. Белые полосы — только opts.strips на горе.
+      corduroy.visible = false;
       // Табло стоек: числа из opts.rackStock / opts.boardRackStock (SYNC.md).
       if (typeof opts.rackStock === "number") {
         rackPanel.visible = true;
@@ -981,11 +968,9 @@
         sk.userData.p += sk.userData.speed * 0.016;
         if (sk.userData.p >= 1) sk.userData.p = 0;
         const p = sk.userData.p;
-        sk.position.set(
-          sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 1.4,
-          0,
-          -34 + p * 27
-        );
+        const sx = sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 1.4;
+        const sz = -100 + p * 56; // спуск на горе: от вершины (z −100) к подножию (z −44)
+        sk.position.set(sx, snowY(sx, sz), sz);
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
       // Стартовый подъёмник — одноместная шайба: диски едут по канату, только
@@ -1004,6 +989,15 @@
           disk.position.z -= 1.1 * 0.016;
           if (disk.position.z < -24) disk.position.z += 24;
         }
+      }
+      // Серый покров горного склона тает по мере раскатки (groomPct 0..100).
+      if (typeof opts.groomPct === "number") {
+        const bpct = Math.max(0, Math.min(100, opts.groomPct));
+        runBlanket.visible = bpct < 100;
+        const btarget = 0.94 * (1 - bpct / 100);
+        runBlanket.material.opacity += (btarget - runBlanket.material.opacity) * 0.1;
+      } else {
+        runBlanket.visible = false;
       }
       if (typeof opts.groomPct === "number" && opts.groomPct >= 99) slopeReady = true;
       const hillWhite = opts.phase === "open" || slopeReady;
@@ -1404,6 +1398,34 @@
         }
       }
     }
+
+    // Серый «неподготовленный» покров рабочего склона на горе (SYNC.md:
+    // до раскатки склон серый, проезд с ковшом оставляет белые полосы).
+    // Сетка повторяет профиль snowY; непрозрачность убывает по opts.groomPct
+    // (0% — склон серый, 100% — покорён, виден белый снег). Полосы из
+    // opts.strips лежат выше (snowY + 0.06) и остаются белыми поверх серого.
+    // Поле groomPct механика не шлёт — покров не рисуем (старое поведение).
+    const RUN = { x0: -14, x1: 22, z0: -118, z1: -44 };
+    const runBlanket = (function () {
+      const w = RUN.x1 - RUN.x0, d = RUN.z1 - RUN.z0;
+      const cx = (RUN.x0 + RUN.x1) / 2, cz = (RUN.z0 + RUN.z1) / 2;
+      const geo = new THREE.PlaneGeometry(w, d, 24, 48);
+      geo.rotateX(-Math.PI / 2);
+      const bp = geo.attributes.position;
+      for (let i = 0; i < bp.count; i++) {
+        bp.setY(i, snowY(bp.getX(i) + cx, bp.getZ(i) + cz) + 0.05);
+      }
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: 0xaeb9c2, roughness: 1, transparent: true, opacity: 0.94,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      }));
+      m.renderOrder = 1;
+      m.position.set(cx, 0, cz);
+      m.visible = false;
+      scene.add(m);
+      return m;
+    })();
 
     // Свежая раскатанная полоса (кордуруй) на склоне: плоскость 1×27 м,
     // ширина задаётся через scale.x в момент кадра (см. frame и SYNC.md).
