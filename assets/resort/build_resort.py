@@ -278,7 +278,17 @@ def build_shop():
     # Стены: задняя (-Y) цельная, передняя (+Y) с большим окном вверх на склон
     box("wall_back", (0, -D / 2, H / 2), (W, 0.2, H), wood, root)
     box("wall_left", (-W / 2, 0, H / 2), (0.2, D, H), wood, root)
-    box("wall_right", (W / 2, 0, H / 2), (0.2, D, H), wood, root)
+    # В правой стене — проход в комнату отдыха. В GLB это local z=-0.5,
+    # после сдвига магазина на z=3 мировой z=2.5, как в контракте SYNC.md.
+    doorY, doorW, doorH = 0.5, 1.1, 2.1
+    yA, yB = doorY - doorW / 2, doorY + doorW / 2
+    box("wall_right_back", (W / 2, (-D / 2 + yA) / 2, H / 2), (0.2, yA + D / 2, H), wood, root)
+    box("wall_right_front", (W / 2, (yB + D / 2) / 2, H / 2), (0.2, D / 2 - yB, H), wood, root)
+    box("wall_right_header", (W / 2, doorY, (doorH + H) / 2), (0.2, doorW, H - doorH), wood, root)
+    for yy in (yA, yB):
+        box("rest_door_shop_jamb", (W / 2, yy, doorH / 2), (0.28, 0.09, doorH), woodDark, root, 0.01)
+    box("rest_door_shop_lintel", (W / 2, doorY, doorH), (0.28, doorW + 0.18, 0.12), woodDark, root, 0.01)
+    box("rest_door_shop_threshold", (W / 2, doorY, 0.055), (0.4, doorW, 0.11), woodLight, root, 0.01)
     # Окно во всю переднюю стену: рама + стекло, смотрит вверх на склон.
     # В нижнем брусе — проём под окном (x -0.78..0.78): коллизия механики
     # пускает игрока при |x| <= 0.7, косяки тамбура стоят на x = ±0.86.
@@ -305,9 +315,9 @@ def build_shop():
     box("cash_screen", (1.45, 1.0, 1.52), (0.55, 0.08, 0.4), skiBlack, root, 0.025, (math.radians(-12), 0, 0))
     box("cash_screen_glow", (1.45, 0.95, 1.52), (0.45, 0.025, 0.3), M("M_CashScreen", (0.15, 0.65, 0.72), 0.3, emit=0.8), root, 0.01)
     box("card_terminal", (0.85, 0.95, 1.18), (0.18, 0.28, 0.12), skiBlack, root, 0.025)
-    # Скамья для переобувания у правой стены.
-    box("bench", (3.35, -0.6, 0.48), (0.65, 2.0, 0.14), woodLight, root)
-    for by in (-1.35, 0.15):
+    # Скамья сдвинута к задней стене, чтобы не перекрывать проход в комнату.
+    box("bench", (3.35, -2.0, 0.48), (0.65, 1.4, 0.14), woodLight, root)
+    for by in (-2.4, -1.6):
         box("bench_leg", (3.35, by, 0.25), (0.45, 0.1, 0.45), woodDark, root)
     # Лампы
     for lx in (-2.0, 2.0):
@@ -628,11 +638,27 @@ def build_rest_room(bed_asset, computer_asset, cabinet_asset):
     rug = M("M_RestRug", (0.18, 0.27, 0.33), 0.95)
     box("rest_floor", (0, 0, 0.06), (W, D, 0.12), woodDark, root, 0.015)
     box("rest_wall_back", (0, -D / 2, H / 2), (W, 0.16, H), wall, root, 0.02)
-    for x in (-W / 2, W / 2):
-        box("rest_wall_side", (x, 0, H / 2), (0.16, D, H), wall, root, 0.02)
-        box("rest_baseboard", (x * 0.98, 0, 0.16), (0.08, D, 0.18), woodLight, root, 0.012)
+    # Наружная сторона к склону полностью закрыта, входа с улицы нет.
+    box("rest_wall_front", (0, D / 2, H / 2), (W, 0.16, H), wall, root, 0.02)
     box("rest_baseboard_back", (0, -D / 2 + 0.09, 0.16), (W, 0.08, 0.18), woodLight, root, 0.012)
-    for y in (-1.9, 0, 1.9):
+    box("rest_baseboard_front", (0, D / 2 - 0.09, 0.16), (W, 0.08, 0.18), woodLight, root, 0.012)
+    box("rest_wall_right", (W / 2, 0, H / 2), (0.16, D, H), wall, root, 0.02)
+    box("rest_baseboard_right", (W / 2 * 0.98, 0, 0.16), (0.08, D, 0.18), woodLight, root, 0.012)
+    # Единственный проход — в левой стене, из магазина: 1.1 × 2.1 м.
+    doorW, doorH = 1.1, 2.1
+    yA, yB = -doorW / 2, doorW / 2
+    box("rest_wall_left_a", (-W / 2, (-D / 2 + yA) / 2, H / 2), (0.16, yA + D / 2, H), wall, root, 0.02)
+    box("rest_wall_left_b", (-W / 2, (yB + D / 2) / 2, H / 2), (0.16, D / 2 - yB, H), wall, root, 0.02)
+    box("rest_wall_left_header", (-W / 2, 0, (doorH + H) / 2), (0.16, doorW, H - doorH), wall, root, 0.02)
+    for yy in (yA, yB):
+        box("rest_door_jamb", (-W / 2, yy, doorH / 2), (0.24, 0.09, doorH), woodDark, root, 0.01)
+    box("rest_door_lintel", (-W / 2, 0, doorH), (0.24, doorW + 0.18, 0.12), woodDark, root, 0.01)
+    box("rest_door_threshold", (-W / 2, 0, 0.055), (0.4, doorW, 0.11), woodLight, root, 0.01)
+    # Коридор длиной 0.4 м закрывает промежуток x=4.0…4.4 в игровой сцене.
+    box("rest_connector_floor", (-W / 2 - 0.2, 0, 0.06), (0.4, doorW, 0.12), woodDark, root, 0.01)
+    for yy in (yA - 0.05, yB + 0.05):
+        box("rest_connector_side", (-W / 2 - 0.2, yy, doorH / 2), (0.4, 0.1, doorH), wall, root, 0.01)
+    for y in (-1.9, 1.9):
         box("rest_ceiling_beam", (0, y, H), (W, 0.14, 0.16), woodDark, root, 0.015)
     box("rest_rug", (1.55, -0.35, 0.135), (1.75, 2.65, 0.025), rug, root, 0.04)
     copy_asset_into(bed_asset, coll, root, "rest_", (1.85, -0.75, 0.12))
@@ -668,6 +694,18 @@ def build_character():
         sphere("glove", (s * 0.34, 0, 0.85), (0.07, 0.07, 0.08), skiBlack, root)
         cyl("leg", (s * 0.11, 0, 0.55), 0.085, 0.75, pants, root)
         box("boot", (s * 0.11, -0.05, 0.14), (0.16, 0.3, 0.16), skiBlack, root, 0.04)
+    # Запекаем рост 1.7 м и ноль на подошвах в самих объектах, а не в корне:
+    # экспорт нейтрализует root, поэтому дополнительный масштаб клона не нужен.
+    bpy.context.view_layer.update()
+    meshes = [o for o in set(bpy.data.objects) - before if o.type == 'MESH']
+    points = [o.matrix_world @ mathutils.Vector(corner) for o in meshes for corner in o.bound_box]
+    minZ = min(p.z for p in points)
+    maxZ = max(p.z for p in points)
+    factor = 1.7 / (maxZ - minZ)
+    for o in meshes:
+        o.location *= factor
+        o.scale *= factor
+        o.location.z -= minZ * factor
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     return coll
@@ -958,9 +996,9 @@ bedAssetColl = build_bed_asset()
 computerAssetColl = build_computer_desk_asset()
 cabinetAssetColl = build_award_cabinet_asset()
 restRoomColl = build_rest_room(bedAssetColl, computerAssetColl, cabinetAssetColl)
-# Пока нет контракта «вход в комнату отдыха» — стоит отдельной постройкой
-# справа от магазина (в игровую сцену не экспортируется).
-restRoomColl.objects["rest_room_root"].location = (6.9, -9, 0)
+# В исходной сцене двери магазина и комнаты выровнены по y=-8.5;
+# игровая постановка остаётся (7.2, 0, 2.5) по контракту Cursor.
+restRoomColl.objects["rest_room_root"].location = (7.2, -8.5, 0)
 # Исходные ассеты спрятаны, но остаются в файле: export_resort.py экспортирует
 # их по одному (отцепленные коллекции Blender при сохранении выбрасывает).
 for assetColl in (bedAssetColl, computerAssetColl, cabinetAssetColl):
