@@ -142,9 +142,10 @@ FPS и Tab. Игрок ходит сам: WASD и взгляд мышью, ук�
 - Механика (Cursor): владение машинами, близость игрока к терминалу, покупка, занятость места, перемещение старой техники и текст сообщения. Графика (Kimi): одноместный гараж, терминал и отображение машины по состоянию механики.
 - Новый контракт вместо прежнего массива: `opts.garageBay = null | "machine0"…"machine4"`. Старое `opts.garageBays` считается устаревшим; наружный `world3d.js` в рамках текущей Blender-задачи не менялся.
 
-## Локация «Снежный»: ассеты (2026-11-29)
+## Локация Let It Snow: ассеты (2026-11-29)
 
 - Исходная сцена: `assets/resort/resort.blend`; генератор: `assets/resort/build_resort.py`; экспорт: `assets/resort/export_resort.py`.
+- Название базы на вывеске магазина — **Let It Snow** (объект `sign_let_it_snow`), без названия «Снежный». Обновлены `resort.blend` и `shop.glb`; контрольный кадр — `sign_let_it_snow.png`.
 - Сцена сохранена в состоянии «рассвет, идёт подготовка»: серый коридор, одна белая полоса, гараж пустой. Полностью белый склон и финальное свечение скрыты до нужного состояния.
 - Модульные GLB: `shop.glb`, `garage.glb`, `rack_five_colors.glb`, `snowboard_rack.glb`, `ski.glb`, `snowboard.glb`, `character.glb`, `pine_0.glb` … `pine_2.glb`, `lift_shaiba.glb`, `lift_shvabra.glb`, `lift_chairs.glb`, `lift_gondola.glb`, `lift_line.glb`, `terrain.glb`, `groom_strip.glb`, `slope_groomed_full.glb`, `completion_glow.glb`.
 - Контрольные изображения: `dawn.png`, `shop.png`, `dusk.png`, `completion.png`. Единый GLB всей локации не создан: лесные инстансы и объёмный туман остаются в Blender-сцене и требуют отдельной сборки в движке.

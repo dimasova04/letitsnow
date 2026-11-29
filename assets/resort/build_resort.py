@@ -1,4 +1,4 @@
-# Let it Snow — локация «Снежный» (Петербург), целиком.
+# Let It Snow — первая локация у Петербурга, целиком.
 # Запуск внутри Blender 5.3+: exec(compile(open(PATH).read(), PATH, "exec"))
 # Оси: склон растёт вдоль +Y (0 — подножие/магазин, 90 — вершина, +14 м).
 # Снег в коридоре склона серый до уборки; белая полоса — за ратраком.
@@ -339,8 +339,8 @@ def build_shop():
         font = None
     bpy.ops.object.text_add(location=(0, -D / 2 - 0.16, H - 0.55))
     txt = bpy.context.object
-    txt.name = "sign_snezhny"
-    txt.data.body = "СНЕЖНЫЙ"
+    txt.name = "sign_let_it_snow"
+    txt.data.body = "Let It Snow"
     txt.data.size = 0.85
     txt.data.extrude = 0.02
     txt.data.align_x = 'CENTER'
