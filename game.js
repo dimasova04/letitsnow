@@ -53,7 +53,7 @@
   const SLOPE_RECT = { x0: -15, x1: 15, z0: -48, z1: -4 };
   function spawnCam() {
     if (state.intro && !state.intro.done) {
-      return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: -Math.PI / 2, pitch: -0.04 };
+      return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
     }
     return { x: 2.55, y: EYE, z: 5.05, yaw: 0, pitch: -0.04 };
   }
@@ -173,11 +173,15 @@
   function atComputer() { return nearPoint(COMPUTER, 1.35); }
   function atLift() { return nearPoint(LIFT_POS, 3); }
   function walkable(x, z) {
-    if (z >= 0.25 && z <= 5.85 && Math.abs(x) <= 3.35) {
+    // Shop floor, behind the slope-facing wall.
+    if (z >= 0.4 && z <= 5.85 && Math.abs(x) <= 3.35) {
       const counter = z > 3.95 && z < 4.85 && Math.abs(x) < 2.25;
       return !counter;
     }
-    if (Math.abs(x) <= 1.7 && z > -0.2 && z < 0.9) return true;
+    // Door through that wall, then the porch in front of it.
+    if (Math.abs(x) <= 0.7 && z > -0.15 && z < 0.6) return true;
+    if (Math.abs(x) <= 1.25 && z >= -1.75 && z <= 0.02) return true;
+    if (z > -0.08 && z < 0.4 && Math.abs(x) <= 3.75) return false;
     if (z <= 0.25 && z >= -51 && Math.abs(x) <= 20) return true;
     return false;
   }
@@ -981,12 +985,12 @@
         if (leftHeld()) strafe -= 1;
         if (fwd || strafe) {
           const len = Math.hypot(fwd, strafe) || 1;
-          // Camera is rotation.y = yaw, order YXZ. Its look is local -Z:
-          // (sin yaw, -cos yaw). D is camera-right (cos yaw, sin yaw).
-          const fx = Math.sin(cam.yaw);
+          // Camera is rotation.set(pitch, yaw, 0), order YXZ. Look is local -Z:
+          // (-sin yaw, -cos yaw). D is camera-right (cos yaw, -sin yaw).
+          const fx = -Math.sin(cam.yaw);
           const fz = -Math.cos(cam.yaw);
           const rx = Math.cos(cam.yaw);
-          const rz = Math.sin(cam.yaw);
+          const rz = -Math.sin(cam.yaw);
           const dist = WALK * dt;
           const nx = cam.x + (fx * fwd + rx * strafe) / len * dist;
           const nz = cam.z + (fz * fwd + rz * strafe) / len * dist;
@@ -1092,8 +1096,8 @@
     const sens = 0.0022;
     if (driving) drivePose.yaw -= e.movementX * sens;
     else {
-      cam.yaw += e.movementX * sens;
-      cam.pitch = Math.max(-1.15, Math.min(1.15, cam.pitch + e.movementY * sens));
+      cam.yaw -= e.movementX * sens;
+      cam.pitch = Math.max(-1.15, Math.min(1.15, cam.pitch - e.movementY * sens));
     }
   });
 
