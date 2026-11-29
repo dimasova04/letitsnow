@@ -16,6 +16,8 @@
   const DAY_GOAL0 = 3;
   const DAY_GOAL_GROW = 2;
   const PASS_HOLD = 24;
+  const RENTAL_HOLD = 20;
+  const RENTAL_RUNS = 2;
   const LESSON = 20;
   const HELP_WINDOW = 8;
   const PAIR_CAP = 6;
@@ -30,12 +32,12 @@
   ];
 
   const GEAR_LIST = [
-    { id: "ski1", cat: "ski", name: "Учебные лыжи", rent: 58, hold: 30, cost0: 90, growth: 1.42 },
-    { id: "ski2", cat: "ski", name: "Трассовые лыжи", rent: 128, hold: 36, cost0: 520, growth: 1.4 },
-    { id: "ski3", cat: "ski", name: "Спортивные лыжи", rent: 250, hold: 42, cost0: 2100, growth: 1.38 },
-    { id: "board1", cat: "board", name: "Учебный сноуборд", rent: 74, hold: 30, cost0: 340, growth: 1.4 },
-    { id: "board2", cat: "board", name: "Трассовый сноуборд", rent: 168, hold: 36, cost0: 1100, growth: 1.38 },
-    { id: "board3", cat: "board", name: "Спортивный сноуборд", rent: 320, hold: 42, cost0: 4200, growth: 1.36 },
+    { id: "ski1", cat: "ski", name: "Учебные лыжи", rent: 58, hold: RENTAL_HOLD, cost0: 90, growth: 1.42 },
+    { id: "ski2", cat: "ski", name: "Трассовые лыжи", rent: 128, hold: RENTAL_HOLD, cost0: 520, growth: 1.4 },
+    { id: "ski3", cat: "ski", name: "Спортивные лыжи", rent: 250, hold: RENTAL_HOLD, cost0: 2100, growth: 1.38 },
+    { id: "board1", cat: "board", name: "Учебный сноуборд", rent: 74, hold: RENTAL_HOLD, cost0: 340, growth: 1.4 },
+    { id: "board2", cat: "board", name: "Трассовый сноуборд", rent: 168, hold: RENTAL_HOLD, cost0: 1100, growth: 1.38 },
+    { id: "board3", cat: "board", name: "Спортивный сноуборд", rent: 320, hold: RENTAL_HOLD, cost0: 4200, growth: 1.36 },
   ];
   const GEAR = {};
   GEAR_LIST.forEach(function (g) { GEAR[g.id] = g; });
@@ -78,9 +80,9 @@
 
   const STAFF_CAP = { sellers: 3, trainers: 4, rescuers: 3, groomers: 3 };
   const ACHIEVEMENTS = [
-    { id: "earn1", group: "earn", need: 8000, name: "Первая касса", text: "Заработать 8 000 ₽" },
-    { id: "earn2", group: "earn", need: 80000, name: "Хороший сезон", text: "Заработать 80 000 ₽" },
-    { id: "earn3", group: "earn", need: 400000, name: "Снежный магнат", text: "Заработать 400 000 ₽" },
+    { id: "earn1", group: "earn", need: 8000, name: "Первая касса", text: "Заработать 8 000 ★" },
+    { id: "earn2", group: "earn", need: 80000, name: "Хороший сезон", text: "Заработать 80 000 ★" },
+    { id: "earn3", group: "earn", need: 400000, name: "Снежный магнат", text: "Заработать 400 000 ★" },
     { id: "ski1", group: "skis", need: 4, name: "Стойка лыж", text: "Купить 4 пары лыж" },
     { id: "ski2", group: "skis", need: 16, name: "Прокат", text: "Купить 16 пар лыж" },
     { id: "ski3", group: "skis", need: 40, name: "Склад лыж", text: "Купить 40 пар лыж" },
@@ -371,10 +373,43 @@
     checkAchievements(state, events);
     events.push({
       type: "rescue",
-      text: manual ? "Спасли! +" + amount + " ₽" : "Спасатели: +" + amount + " ₽",
+      text: manual ? "Спасли у окна! +" + amount + " ★" : "Спасатели: +" + amount + " ★",
       amount: amount,
       manual: !!manual,
     });
+  }
+
+  // 20 seconds: door → lift, two downhill runs, back to the counter.
+  // Nose matches the camera: (-sin yaw, -cos yaw).
+  function placeRental(r) {
+    const age = Math.max(0, Math.min(RENTAL_HOLD, RENTAL_HOLD - r.left));
+    const u = age / RENTAL_HOLD;
+    const lane = r.lane || 0;
+    const door = { x: 0.15 + lane * 0.15, z: -0.6 };
+    const base = { x: 1.6 + lane, z: -7 };
+    const top = { x: 1.6 + lane, z: -24 };
+    const cuts = [0, 0.15, 0.32, 0.50, 0.67, 0.85, 1];
+    const pts = [door, base, top, base, top, base, door];
+    const phases = ["toLift", "up", "down", "up", "down", "back"];
+    const runs = [0, 0, 1, 1, 2, 2];
+    let i = 0;
+    while (i < phases.length - 1 && u >= cuts[i + 1]) i += 1;
+    const span = cuts[i + 1] - cuts[i] || 1;
+    const t = Math.max(0, Math.min(1, (u - cuts[i]) / span));
+    const a = pts[i];
+    const b = pts[i + 1];
+    r.x = a.x + (b.x - a.x) * t;
+    r.z = a.z + (b.z - a.z) * t;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    r.yaw = dx * dx + dz * dz < 1e-8 ? 0 : Math.atan2(-dx, -dz);
+    r.phase = phases[i];
+    r.run = runs[i];
+  }
+
+  // Falls sit in the glass of the rental window. Graphics maps 0..1 to x -2..2 at z -3.2.
+  function windowFallX(rng) {
+    return 0.30 + rng() * 0.40;
   }
 
   function requestName(req) {
@@ -535,9 +570,17 @@
       syncStock(state);
       state.queue.shift();
       const g = GEAR[guest.gear];
-      state.rentals.push({ id: guest.gear, cat: g.cat, left: g.hold, color: pair.color });
+      const rental = {
+        id: guest.gear,
+        cat: g.cat,
+        left: RENTAL_HOLD,
+        color: pair.color,
+        lane: ((state.nextId % 5) - 2) * 0.55,
+      };
+      placeRental(rental);
+      state.rentals.push(rental);
       const amount = pay(state, priceOf(state, "gear", guest.gear), events);
-      events.push({ type: "sale", text: guest.name + " +" + amount + " ₽", amount: amount, kind: "gear", color: pair.color });
+      events.push({ type: "sale", text: guest.name + " +" + amount + " ★", amount: amount, kind: "gear", color: pair.color });
       return true;
     }
     const why = refuseReason(state, guest);
@@ -550,12 +593,12 @@
     if (guest.kind === "pass") {
       state.passes.push(PASS_HOLD);
       const amount = pay(state, priceOf(state, "pass"), events);
-      events.push({ type: "sale", text: "Пропуск +" + amount + " ₽", amount: amount, kind: "pass" });
+      events.push({ type: "sale", text: "Пропуск +" + amount + " ★", amount: amount, kind: "pass" });
       return true;
     }
     state.lessons.push(LESSON);
     const amount = pay(state, priceOf(state, "trainer"), events);
-    events.push({ type: "sale", text: "Тренер +" + amount + " ₽", amount: amount, kind: "trainer" });
+    events.push({ type: "sale", text: "Тренер +" + amount + " ★", amount: amount, kind: "trainer" });
     return true;
   }
 
@@ -580,7 +623,7 @@
       events.push({
         type: "morning",
         text: working
-          ? "Утро. Ратракчики готовят склон (" + working + " × " + wage + " ₽)."
+          ? "Утро. Ратракчики готовят склон (" + working + " × " + wage + " ★)."
           : "Утро. Касса закрыта, пока склон не готов.",
         working: working,
         wage: wage,
@@ -597,17 +640,17 @@
     events.push({ type: "open", text: "Склон готов. Касса открыта." });
   }
 
-  // Once per save: 1000 ₽ when the slope first reaches 99%. 100 ₽ of that
+  // Once per save: 1000 stars when the slope first reaches 99%. 100 of that
   // turns on the single starting lift. Later lifts stay closed until bought.
   function payFirstGroom(state, events) {
     if (state.groomReward) return;
     state.groomReward = true;
     state.cash += GROOM_REWARD;
-    events.push(upgradeEvent("Склон готов. В кассе 1000 ₽."));
+    events.push(upgradeEvent("Склон готов. В кассе 1000 ★."));
     if (!state.liftReady) {
       state.cash -= LIFT_REPAIR;
       state.liftReady = true;
-      events.push(upgradeEvent("100 ₽ — подъёмник «" + LIFTS[0].name + "» включился."));
+      events.push(upgradeEvent("100 ★ — подъёмник «" + LIFTS[0].name + "» включился."));
     }
   }
 
@@ -620,9 +663,11 @@
     state.time += dt;
 
     for (let i = state.rentals.length - 1; i >= 0; i--) {
-      state.rentals[i].left -= dt;
-      if (state.rentals[i].left <= 0) {
-        const r = state.rentals.splice(i, 1)[0];
+      const r = state.rentals[i];
+      r.left -= dt;
+      placeRental(r);
+      if (r.left <= 0) {
+        state.rentals.splice(i, 1);
         releasePair(state, r.id, r.color);
         events.push({
           type: "return",
@@ -679,9 +724,9 @@
       state.injuries.push({
         id: state.nextId++,
         left: HELP_WINDOW,
-        x: 0.18 + rng() * 0.64,
+        x: windowFallX(rng),
       });
-      events.push({ type: "injury", text: "На склоне кто-то упал" });
+      events.push({ type: "injury", text: "У окна проката кто-то упал" });
     }
 
     state.dayLeft -= dt;
@@ -868,7 +913,7 @@
       sellers: "Продавец за стойкой",
       trainers: "Тренер вышел на склон",
       rescuers: "Спасатель на снегоходе",
-      groomers: "Ратракчик выходит каждое утро · " + dailyWage(state) + " ₽/день",
+      groomers: "Ратракчик выходит каждое утро · " + dailyWage(state) + " ★/день",
     };
     events.push(upgradeEvent(names[job]));
     return events;
@@ -1182,6 +1227,33 @@
     assert(open.rentals[0] && PAIR_COLORS.indexOf(open.rentals[0].color) >= 0, "issued pair carries a palette color");
     tick(open, 31, { serve: false, rng: makeRng(3) });
     assert(open.out.ski1 === 0, "return frees the pair");
+    GEAR_LIST.forEach(function (g) {
+      assert(g.hold === RENTAL_HOLD, g.id + " rental lasts 20 seconds");
+    });
+    const trip = freshState();
+    trip.phase = "open";
+    trip.dayLeft = 80;
+    trip.liftReady = true;
+    forceCustomer(trip, { kind: "gear", id: "ski1" });
+    serve(trip);
+    assert(trip.rentals[0] && trip.rentals[0].left === RENTAL_HOLD && trip.rentals[0].phase === "toLift", "a rental starts at the door for 20 seconds");
+    const doorZ = trip.rentals[0].z;
+    tick(trip, 2, { serve: false, rng: makeRng(4) });
+    assert(trip.rentals[0].phase === "toLift" && trip.rentals[0].z < doorZ, "the guest walks straight to the lift");
+    tick(trip, 6, { serve: false, rng: makeRng(4) });
+    assert(trip.rentals[0].run === 1 && trip.rentals[0].phase === "down", "the first run is downhill");
+    tick(trip, 8, { serve: false, rng: makeRng(4) });
+    assert(trip.rentals[0].run === RENTAL_RUNS && trip.rentals[0].phase === "down", "the second run happens before the return");
+    tick(trip, 5, { serve: false, rng: makeRng(4) });
+    assert(trip.rentals.length === 0 && trip.out.ski1 === 0, "skis come back after two runs");
+    const fall = freshState();
+    fall.phase = "open";
+    fall.dayLeft = 40;
+    fall.injuries.push({ id: 9, left: HELP_WINDOW, x: windowFallX(makeRng(5)) });
+    assert(fall.injuries[0].x >= 0.30 && fall.injuries[0].x <= 0.70, "a fall sits in the rental window");
+    const helped = help(fall, 9);
+    assert(fall.injuries.length === 0 && fall.cash > 0, "clicking a fall pays a bonus");
+    assert(helped.some(function (e) { return e.type === "rescue" && e.manual; }), "the window click is the rescue bonus");
 
     const analog = freshState();
     analog.phase = "open";
@@ -1317,6 +1389,8 @@
     ACHIEVEMENTS: ACHIEVEMENTS,
     DAY_MINUTES: DAY_MINUTES,
     DAY_OPEN: DAY_OPEN,
+    RENTAL_HOLD: RENTAL_HOLD,
+    RENTAL_RUNS: RENTAL_RUNS,
     HELP_WINDOW: HELP_WINDOW,
     freshState: freshState,
     makeRng: makeRng,
