@@ -126,4 +126,6 @@ for names, filename in [
 ]:
     export_named([bpy.data.objects[name] for name in names], filename)
 
+export_named(list(bpy.data.collections["mountain_range"].all_objects), "mountain_range.glb")
+
 result = {"exports": exported, "count": len(exported)}

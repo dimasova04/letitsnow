@@ -881,6 +881,64 @@ def build_backdrop():
     sunDisk = M("M_SunDisk", (1.0, 0.58, 0.3), 0.5, emit=4.0)
     sphere("dawn_sun_disk", (-70, 180, 34), (3.5, 3.5, 3.5), sunDisk)
 
+def build_mountain_range():
+    coll, root = new_coll("mountain_range")
+    before = set(bpy.data.objects)
+    rock = M("M_MountainRock", (0.18, 0.25, 0.34), 0.92)
+    rock_dark = M("M_MountainRockDark", (0.12, 0.18, 0.26), 0.96)
+    cap = M("M_MountainCap", (0.88, 0.94, 1.0), 0.96)
+    peaks = [(-95,185,42,34), (-48,205,58,42), (5,218,68,48),
+             (58,205,54,40), (105,190,44,35)]
+    segments, rings = 20, 10
+    for i, (x, y, h, radius) in enumerate(peaks):
+        verts, faces, snow_faces = [], [], []
+        for j in range(rings):
+            t = j / rings
+            drift_x = h * 0.055 * math.sin(t * 2.8 + i)
+            drift_y = h * 0.035 * math.sin(t * 3.7 + i * 0.6)
+            for k in range(segments):
+                a = 2 * math.pi * k / segments + i * 0.31 + t * 0.09
+                ridge = 1 + 0.17 * math.sin(3 * a + i) + 0.08 * math.sin(7 * a + j * 0.45)
+                r = radius * ((1 - t) ** 0.83) * ridge
+                rugged = (1 - t) * h * 0.025 * math.sin(5 * a + j * 1.7 + i)
+                verts.append((x + drift_x + r * math.cos(a),
+                              y + drift_y + r * 0.82 * math.sin(a),
+                              12 + h * t + rugged))
+        top = len(verts)
+        verts.append((x + h * 0.055 * math.sin(2.8 + i),
+                      y + h * 0.035 * math.sin(3.7 + i * 0.6), 12 + h))
+        for j in range(rings - 1):
+            for k in range(segments):
+                face = (j * segments + k, j * segments + (k + 1) % segments,
+                        (j + 1) * segments + (k + 1) % segments, (j + 1) * segments + k)
+                faces.append(face)
+                a = 2 * math.pi * (k + 0.5) / segments + i * 0.31
+                snowline = 0.62 + 0.10 * math.sin(3 * a + i) + 0.05 * math.sin(7 * a + i)
+                if j / rings >= snowline:
+                    snow_faces.append(face)
+        for k in range(segments):
+            face = ((rings - 1) * segments + k,
+                    (rings - 1) * segments + (k + 1) % segments, top)
+            faces.append(face)
+            snow_faces.append(face)
+        peak = mesh_obj("mountain_peak_%d" % i, verts, faces, rock, root)
+        peak.data.materials.append(rock_dark)
+        for p in peak.data.polygons:
+            p.use_smooth = True
+            if p.index < (rings - 1) * segments and math.sin(p.index * 1.73 + i) > 0.72:
+                p.material_index = 1
+        cap_verts = []
+        for vx, vy, vz in verts:
+            dx, dy = vx - x, vy - y
+            length = max(0.001, math.hypot(dx, dy))
+            cap_verts.append((vx + 0.08 * dx / length, vy + 0.08 * dy / length, vz + 0.10))
+        snowcap = mesh_obj("mountain_snowcap_%d" % i, cap_verts, snow_faces, cap, root)
+        for polygon in snowcap.data.polygons:
+            polygon.use_smooth = True
+    for obj in set(bpy.data.objects) - before:
+        move_to(obj, coll)
+    return coll
+
 # ---------- weather ----------
 def build_snowfall():
     flake = M("M_Flake", (0.95, 0.97, 1.0), 0.6, emit=0.4)
@@ -978,6 +1036,7 @@ whiteFull = build_white_slope()
 glow = build_glow()
 forestCount = build_forest()
 build_backdrop()
+build_mountain_range()
 shopColl = build_shop()
 rackColl = build_rack()
 skiColl = build_ski_library()
