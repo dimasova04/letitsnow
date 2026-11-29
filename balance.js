@@ -254,7 +254,10 @@
       + Math.min(1.6, Math.max(0, stock - 1) * 0.08)
       + state.shop * 0.08
       + Math.min(0.3, (state.rep || 0) * 0.006);
-    return Math.max(1.15, 4.6 / attract);
+    const gap = Math.max(1.15, 4.6 / attract);
+    // Day 1 of the first hill is a quiet lane, not a crowd.
+    if ((state.day || 1) <= 1 && (state.resort || 0) === 0) return Math.max(gap, 16);
+    return gap;
   }
 
   function priceOf(state, kind, id, liftOverride) {
@@ -419,10 +422,12 @@
   function placeRental(r) {
     const age = Math.max(0, Math.min(RENTAL_HOLD, RENTAL_HOLD - r.left));
     const u = age / RENTAL_HOLD;
-    const lane = r.lane || 0;
+    // Yellow groom lane is x 14.4..17.4. Skiing stays on its center line.
+    const lane = Math.max(-1.2, Math.min(1.2, r.lane || 0));
+    const along = lane * 0.35;
     const door = { x: 0.15 + lane * 0.15, z: -0.6 };
-    const base = { x: 16 + lane, z: -46 };
-    const top = { x: 16 + lane, z: -100 };
+    const base = { x: 15.9 + along, z: -52 };
+    const top = { x: 15.9 + along, z: -110 };
     const cuts = [0, 0.15, 0.32, 0.50, 0.67, 0.85, 1];
     const pts = [door, base, top, base, top, base, door];
     const phases = ["toLift", "up", "down", "up", "down", "back"];
@@ -1397,6 +1402,8 @@
     assert(trip.rentals[0].phase === "toLift" && trip.rentals[0].z < doorZ, "the guest walks straight to the lift");
     tick(trip, 6, { serve: false, rng: makeRng(4) });
     assert(trip.rentals[0].run === 1 && trip.rentals[0].phase === "down", "the first run is downhill");
+    assert(trip.rentals[0].x >= 14.4 && trip.rentals[0].x <= 17.4, "the run stays on the yellow lane");
+    assert(trip.rentals[0].z <= -52 && trip.rentals[0].z >= -118, "the run is on the risen lane");
     tick(trip, 8, { serve: false, rng: makeRng(4) });
     assert(trip.rentals[0].run === RENTAL_RUNS && trip.rentals[0].phase === "down", "the second run happens before the return");
     tick(trip, 5, { serve: false, rng: makeRng(4) });

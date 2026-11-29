@@ -998,6 +998,7 @@
       liftRunning: !!state.liftRunning,
       liftRepaired: !!state.liftRepaired,
       dayT: state.phase === "open" && R.DAY_OPEN > 0 ? Math.max(0, Math.min(1, 1 - state.dayLeft / R.DAY_OPEN)) : 0,
+      day: state.day || 1,
       machineLevel: stats.level,
       groomWidth: stats.width,
       strips: strips,

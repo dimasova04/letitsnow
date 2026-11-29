@@ -553,14 +553,11 @@
         let rx = typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3;
         const rz = typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4;
         const ry = typeof r.yaw === "number" ? r.yaw : 0;
-        // Фаза up: гость едет вверх вдоль каната рабочего подъёмника на горе
-        // (SYNC.md «Игровая полоса»: линия lift_line, x ≈ 18) — подтягиваем
-        // к линии, ставим на снег по профилю склона, разворачиваем лицом к
-        // подножию и гасим покачивание.
-        const riding = ph === "up";
-        if (riding) rx = 18 + (rx - 18) * 0.35;
+        // Подъём и спуск идут по жёлтой полосе (x 14.4…17.4), не по всему холму.
+        const riding = ph === "up" || ph === "down";
+        if (riding) rx = Math.max(14.4, Math.min(17.4, rx));
         fig.position.set(rx, snowY(rx, rz), rz);
-        fig.rotation.y = ry + (riding ? Math.PI : 0);
+        fig.rotation.y = ry;
         if (fig.userData.tow) fig.userData.tow.visible = riding;
         // Фаза down: лёгкий наклон вниз по склону.
         fig.rotation.x = ph === "down" ? 0.12 : 0;
@@ -579,7 +576,7 @@
       const sk = slopeSkier([0x2f6fad, 0xc4374a, 0x3d6b4f][i]);
       sk.userData.p = i / 3;
       sk.userData.speed = 0.055 + i * 0.012;
-      sk.userData.lane = 6 + i * 4; // фоновые лыжники катают по горному склону (x 6…14)
+      sk.userData.lane = 15.3 + i * 0.6; // жёлтая полоса, x 15.3…16.5
       skiers.push(sk);
       scene.add(sk);
     }
@@ -993,14 +990,15 @@
         if (c.position.x > 34) c.position.x = -34;
       });
       // Ambient skiers ride down while the counter is open.
-      skiers.forEach(function (sk) {
-        sk.visible = opts.phase === "open";
+      skiers.forEach(function (sk, i) {
+        const few = (opts.day || 1) <= 1;
+        sk.visible = opts.phase === "open" && (!few || i === 0);
         if (!sk.visible) return;
         sk.userData.p += sk.userData.speed * 0.016;
         if (sk.userData.p >= 1) sk.userData.p = 0;
         const p = sk.userData.p;
-        const sx = sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 1.4;
-        const sz = -100 + p * 56; // спуск на горе: от вершины (z −100) к подножию (z −44)
+        const sx = sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 0.25;
+        const sz = -110 + p * 58; // жёлтая полоса: z −110 … −52
         sk.position.set(sx, snowY(sx, sz), sz);
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
