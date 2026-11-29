@@ -47,8 +47,17 @@
   const EYE = 1.62;
   const WALK = 3.4;
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
+  const TABLE = { x: -1.55, z: 2.35 };
+  const COMPUTER = { x: -2.15, z: 5.2 };
+  const LIFT_POS = { x: 1.6, z: -7 };
   const SLOPE_RECT = { x0: -15, x1: 15, z0: -48, z1: -4 };
-  let cam = { x: 2.55, y: EYE, z: 5.05, yaw: 0, pitch: -0.04 };
+  function spawnCam() {
+    if (state.intro && !state.intro.done) {
+      return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
+    }
+    return { x: 2.55, y: EYE, z: 5.05, yaw: 0, pitch: -0.04 };
+  }
+  let cam = spawnCam();
   let drivePose = { x: PARK.x, z: PARK.z, yaw: PARK.yaw };
   let driving = false;
   let bladeDown = false;
@@ -86,15 +95,17 @@
   function setupIntro(s) {
     s.pairs.ski1 = 0;
     s.rack = [];
-    s.cash = 90;
+    s.boxes = [];
+    s.cash = 0;
     s.intro = {
       done: false,
       started: false,
-      left: false,
+      left: true,
       seated: false,
       ups: 0,
       downs: 0,
       groomed: false,
+      shop: false,
       bought: false,
       msg: "",
     };
@@ -135,7 +146,7 @@
   }
   function take(events) {
     (events || []).forEach(function (e) {
-      if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "analog" || e.type === "morning") {
+      if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "analog" || e.type === "morning" || e.type === "nope") {
         say(e.text);
       }
       if (e.type === "upgrade" || e.type === "open") flash = 0.45;
@@ -152,6 +163,15 @@
   function atCounter() {
     return !driving && cam.z > 3.5 && cam.z < 5.9 && Math.abs(cam.x) < 3.3;
   }
+  function nearPoint(p, reach) {
+    if (driving) return false;
+    const dx = cam.x - p.x;
+    const dz = cam.z - p.z;
+    return dx * dx + dz * dz < reach * reach;
+  }
+  function atTable() { return nearPoint(TABLE, 1.45); }
+  function atComputer() { return nearPoint(COMPUTER, 1.35); }
+  function atLift() { return nearPoint(LIFT_POS, 3); }
   function walkable(x, z) {
     if (z >= 0.25 && z <= 5.85 && Math.abs(x) <= 3.35) {
       const counter = z > 3.95 && z < 4.85 && Math.abs(x) < 2.25;
@@ -238,13 +258,10 @@
 
   function act(name, arg) {
     let events = [];
-    if (introOn() && name !== "sit" && name !== "drive" && name !== "blade" && name !== "gas" && name !== "open-shop" && name !== "serve") {
-      const skiStep = introStep() === "skis" && name === "pair" && arg === "ski1";
-      if (!skiStep) {
-        say("Сначала утренние шаги");
-        persist();
-        return;
-      }
+    if (introOn() && !introAllows(name)) {
+      say("Сначала утренние шаги");
+      persist();
+      return;
     }
     if (name === "pair") events = R.buyPair(state, arg);
     else if (name === "lift") events = R.buyLift(state);
@@ -266,15 +283,27 @@
         bladeDown = !bladeDown;
         say(bladeDown ? "Ковш опущен" : "Ковш поднят");
       }
-    } else if (name === "open-shop") {
+    }     else if (name === "open-shop") {
       openShop();
-    }
-    if (name === "pair" && introOn() && arg === "ski1" && (state.pairs.ski1 || 0) > 0) {
-      state.intro.bought = true;
-      state.intro.msg = "Первые лыжи в магазине. Прокат 58 ★ — цену ставит касса, вы её не назначаете. Откройте магазин.";
-    }
+    } else if (name === "unpack") {
+      if (!atTable()) { say("Подойдите к столу с коробкой"); persist(); return; }
+      events = R.unpackOne(state);
+    } else if (name === "lift-start") {
+      if (!atLift()) { say("Выйдите к подъёмнику"); persist(); return; }
+      events = R.repairOrStart(state);
+    } else if (name === "autostart") events = R.buyAutostart(state);
     take(events);
+    maybeFinishIntro();
     persist();
+  }
+
+  function introAllows(name) {
+    const step = introStep();
+    if (name === "sit" || name === "drive" || name === "blade" || name === "gas" || name === "serve") return true;
+    if (name === "open-shop") return step === "shop";
+    if (name === "pair" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart") return step === "stock" || step === "lift";
+    if (name === "lift-start") return step === "lift";
+    return false;
   }
 
   function mountMachine() {
@@ -301,36 +330,43 @@
   function openShop() {
     const i = state.intro;
     if (!i || i.done) return;
-    if (!i.groomed || (state.pairs.ski1 || 0) < 1) {
-      say("Сначала склон и первые лыжи");
+    if (!i.groomed) {
+      say("Сначала прокатайте склон");
       return;
     }
     state.phase = "open";
     state.metersLeft = 0;
     state.dayLeft = R.DAY_OPEN;
     state.spawnIn = 2.2;
-    i.done = true;
+    i.shop = true;
     dismount();
-    cam.x = 2.55;
-    cam.z = 5.05;
-    cam.yaw = 0;
     flash = 0.45;
+    i.msg = "Магазин открыт. Компьютер в комнате отдыха принимает заказы: 5 пар лыж и 5 сноубордов. Коробка встанет на стол, её надо распаковать на стойку.";
     say("Магазин открыт");
   }
 
   function introStep() {
     const i = state.intro;
-    if (!i.left && cam.z > 0.4) return "leave";
+    const need = R.TUTORIAL_NEED;
     if (!i.seated && !driving) return "sit";
     if (!i.groomed) return "groom";
-    if ((state.pairs.ski1 || 0) < 1) return "skis";
-    return "open";
+    if (!i.shop) return "shop";
+    if (R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "stock";
+    if (!state.liftRunning) return "lift";
+    return "done";
+  }
+
+  function maybeFinishIntro() {
+    if (!introOn()) return;
+    if (introStep() !== "done") return;
+    state.intro.done = true;
+    say("Утро освоено. Каждое новое утро подъёмник стоит, пока его не запустите.");
   }
 
   function startBrief() {
     if (!introOn()) return;
     state.intro.started = true;
-    state.intro.msg = "Доброе утро. Магазин закрыт, пока склон не готов. День кассы — 10 минут, к следующему курорту идут дни.";
+    state.intro.msg = "Вы у снегохода, не в магазине. Сядьте и прокатайте склон. На 99% в кассе будет 1000 ★.";
     briefSig = "";
     persist();
   }
@@ -352,15 +388,16 @@
     const i = state.intro;
     const step = introStep();
     els.briefMsg.textContent = i.msg;
-    const sig = [step, bladeDown ? 1 : 0, Math.round(R.groomPct(state)), i.msg, state.pairs.ski1 || 0, Math.floor(state.cash)].join("|");
+    const sig = [step, bladeDown ? 1 : 0, Math.round(R.groomPct(state)), i.msg, R.rackCount(state, "ski"), R.rackCount(state, "board"), (state.boxes || []).length, Math.floor(state.cash)].join("|");
     if (sig === briefSig) return;
     briefSig = sig;
+    const need = R.TUTORIAL_NEED;
     const items = [
-      ["leave", "Выйти из магазина"],
-      ["sit", "Сесть за машину"],
+      ["sit", "Сесть на снегоход"],
       ["groom", "Опустить ковш и закрыть склон · " + Math.round(R.groomPct(state)) + "%"],
-      ["skis", "Купить первые лыжи в магазин"],
-      ["open", "Открыть магазин"],
+      ["shop", "Открыть магазин"],
+      ["stock", "На стойке лыжи " + R.rackCount(state, "ski") + "/" + need + " · сноуборды " + R.rackCount(state, "board") + "/" + need],
+      ["lift", "У подъёмника: починить и запустить"],
     ];
     const order = items.map(function (it) { return it[0]; });
     const at = order.indexOf(step);
@@ -369,10 +406,11 @@
       return "<li class=\"" + cls + "\">" + esc(it[1]) + "</li>";
     }).join("");
     let actions = "";
-    if (step === "sit") actions = btn("sit", "", "Сесть за машину", false);
+    if (step === "sit") actions = btn("sit", "", "Сесть на снегоход", false);
     else if (step === "groom") actions = btn("blade", "", bladeDown ? "Поднять ковш" : "Опустить ковш", false);
-    else if (step === "skis") actions = btn("pair", "ski1", "Купить учебные лыжи · 90 ★", state.cash < 90);
-    else if (step === "open") actions = btn("open-shop", "", "Открыть магазин", false);
+    else if (step === "shop") actions = btn("open-shop", "", "Открыть магазин", false);
+    else if (step === "stock" && (state.boxes || []).length && atTable()) actions = btn("unpack", "", "Распаковать на стойку", false);
+    else if (step === "lift") actions = btn("lift-start", "", state.liftRepaired ? "Запустить подъёмник" : "Починить и запустить · 100 ★", !state.liftRepaired && state.cash < 100);
     els.briefActions.innerHTML = actions;
   }
 
@@ -400,7 +438,7 @@
     els.cash.textContent = stars(state.cash);
     if (els.hint && !els.hint.dataset.set) {
       els.hint.dataset.set = "1";
-      els.hint.textContent = "День кассы — 10 минут. К следующему курорту идут дни. WASD и мышь: шаг и взгляд, клик по виду захватывает курсор. E — сесть или ответить, F — ковш. Tab — планшет.";
+      els.hint.textContent = "Старт у снегохода. WASD и мышь — шаг и взгляд. E — сесть, компьютер, стол или подъёмник. F — ковш. Заказы и найм — на компьютере в комнате отдыха.";
     }
     if (state.phase === "groom" && !introOn()) {
       els.banner.hidden = false;
@@ -455,9 +493,9 @@
 
   function paintTablet() {
     const names = [
-      ["shop", "Магазин"],
+      ["shop", "Заказы"],
       ["chart", "Доход"],
-      ["staff", "Персонал"],
+      ["staff", "Найм"],
       ["upgrades", "Улучшения"],
     ];
     els.tabs.innerHTML = names.map(function (n) {
@@ -466,12 +504,15 @@
     const v = R.view(state);
     let html = "";
     if (tabletTab === "shop") {
-      html = v.gear.map(function (g) {
-        const full = g.own >= g.cap;
+      html = ((state.boxes || []).length
+        ? row("Стол у стойки", "Коробок: " + state.boxes.length + ". Распаковка у стола, клавиша E.", atTable() ? btn("unpack", "", "Распаковать", false) : "")
+        : "");
+      html += v.gear.map(function (g) {
+        const full = (g.own + (g.boxed || 0)) >= g.cap;
         return row(
           g.name,
-          "на стойке " + (g.own - g.out) + " · на склоне " + g.out + " · прокат " + stars(g.rent),
-          btn("pair", g.id, full ? "Хватит" : "Купить · " + stars(g.cost), full || state.cash < g.cost)
+          "на стойке " + (g.own - g.out) + " · в коробке " + (g.boxed || 0) + " · на склоне " + g.out + " · прокат " + stars(g.rent),
+          btn("pair", g.id, full ? "Хватит" : "Заказать · " + stars(g.cost), full || state.cash < g.cost)
         );
       }).join("");
       html += row("Пропуск на подъёмник", "билет " + stars(v.passPrice) + " · мест " + state.passes.length + "/" + v.lift.cap, "");
@@ -507,10 +548,15 @@
       );
       html += row(
         v.lift.name,
-        v.liftReady
-          ? "Работает один подъёмник, мест " + v.lift.cap + (v.nextLift ? ". Дальше можно открыть «" + v.nextLift.name + "»" : "")
-          : "Пока один подъёмник, и он выключен. 100 ★ из первой награды за склон его включат.",
-        v.liftReady && v.liftCost ? btn("lift", "", "Открыть · " + stars(v.liftCost), state.cash < v.liftCost) : ""
+        v.liftRunning
+          ? "Подъёмник запущен, мест " + v.lift.cap + (v.nextLift ? ". Дальше можно открыть «" + v.nextLift.name + "»" : ". Утром он встанет, если нет автозапуска.")
+          : (v.liftRepaired ? "Починен, но сейчас стоит. Запуск — снаружи у подъёмника." : "Один подъёмник, он ещё не починен. Снаружи это стоит 100 ★."),
+        v.liftRepaired && v.liftCost ? btn("lift", "", "Открыть · " + stars(v.liftCost), state.cash < v.liftCost) : ""
+      );
+      html += row(
+        "Автозапуск",
+        v.liftAutostart ? "По утрам подъёмник включается сам." : "Иначе каждое утро он стоит, пока не выйдете к нему.",
+        v.liftAutostart ? "" : btn("autostart", "", "Купить · " + stars(v.autostartCost), !v.liftRepaired || state.cash < v.autostartCost)
       );
       if (v.nextResort) {
         const ready = R.canPrestige(state);
@@ -545,10 +591,14 @@
       els.spot.hidden = false;
       els.spot.innerHTML =
         "<h2>" + esc(v.lift.name) + "</h2>" +
-        (v.liftReady
-          ? "<p>Подъёмник работает. Мест " + v.lift.cap + ". Пропуск стоит " + stars(v.passPrice) + ".</p>" +
+        (v.liftRunning
+          ? "<p>Подъёмник работает. Мест " + v.lift.cap + ". Пропуск стоит " + stars(v.passPrice) + ". Новое утро остановит его, если нет автозапуска.</p>" +
             (v.liftCost ? '<button type="button" class="primary" data-act="lift"' + (state.cash < v.liftCost ? " disabled" : "") + ">Открыть «" + esc(v.nextLift.name) + "» · " + stars(v.liftCost) + "</button>" : "<p>Дальше открывать нечего.</p>")
-          : "<p>Пока это единственный подъёмник, и он стоит. Первые 100 ★ с награды за склон его включат. Остальные откроются позже.</p>") +
+          : (v.liftRepaired
+            ? "<p>Подъёмник починен и сейчас стоит. Запуск бесплатный.</p>" +
+              '<button type="button" class="primary" data-act="lift-start">Запустить</button>'
+            : "<p>Один подъёмник. Починка 100 ★ запускает его. Каждое утро он снова стоит, пока не купите автозапуск на компьютере.</p>" +
+              '<button type="button" class="primary" data-act="lift-start"' + (state.cash < 100 ? " disabled" : "") + ">Починить и запустить · 100 ★</button>")) +
         '<button type="button" data-act="close-spot">Отойти</button>';
     } else {
       els.spot.hidden = true;
@@ -862,6 +912,9 @@
         run: r.run,
       });
     }
+    const boxes = (state.boxes || []).map(function (b) {
+      return { id: b.id, color: b.color, x: TABLE.x, z: TABLE.z };
+    });
     const opts = {
       phase: state.phase,
       queue: state.queue.length,
@@ -869,6 +922,10 @@
       name: (state.baseName || "Прокат").trim() || "Прокат",
       camera: { x: cam.x, y: EYE, z: cam.z, yaw: cam.yaw, pitch: cam.pitch },
       rentals: rentals,
+      boxes: boxes,
+      awards: R.awardCups(state),
+      liftRunning: !!state.liftRunning,
+      liftRepaired: !!state.liftRepaired,
       dayT: state.phase === "open" && R.DAY_OPEN > 0 ? Math.max(0, Math.min(1, 1 - state.dayLeft / R.DAY_OPEN)) : 0,
       machineLevel: stats.level,
       groomWidth: stats.width,
@@ -947,15 +1004,20 @@
         drive: auto && state.phase === "groom" && !introOn(),
         serve: auto && !(state.staff.sellers > 0),
         covered: covered,
-        holdClosed: introOn(),
+        holdClosed: introOn() && !(state.intro && state.intro.shop),
       });
-      if (introOn() && state.phase === "open") state.phase = "groom";
+      if (introOn() && !state.intro.shop && state.phase === "open") state.phase = "groom";
       take(events);
       if (introOn() && !state.intro.groomed && R.groomPct(state) >= 99) {
         state.intro.groomed = true;
-        state.intro.msg = "Склон готов. В кассе 1000 ★, из них 100 ★ включили подъёмник. Купите первые лыжи. Цену ставит касса.";
+        state.intro.msg = "Склон готов. В кассе 1000 ★. Откройте магазин. Заказы — на компьютере в комнате отдыха.";
         say("Склон прикатан");
       }
+      if (introOn() && introStep() === "lift" && !state.intro.liftTold) {
+        state.intro.liftTold = true;
+        state.intro.msg = "Пять лыж и пять сноубордов на стойке. Выйдите к подъёмнику: 100 ★ чинят его и запускают. Каждое утро он снова стоит, пока не купите автозапуск.";
+      }
+      maybeFinishIntro();
       if (auto && state.phase === "open") {
         const suggestion = R.suggest(state);
         if (suggestion) take(R.applyAction(state, suggestion));
@@ -1039,7 +1101,11 @@
     const t = e.target;
     if (t.id === "intro-go") { startBrief(); return; }
     if (t.id === "serve-btn") { take(R.serve(state)); persist(); return; }
-    if (t.id === "tab-btn") { openTablet(!tabletOpen); return; }
+    if (t.id === "tab-btn") {
+      if (!atComputer()) { say("Компьютер в комнате отдыха"); return; }
+      openTablet(!tabletOpen);
+      return;
+    }
     if (t.id === "tablet-close") { openTablet(false); return; }
     if (t.dataset && t.dataset.tab) { tabletTab = t.dataset.tab; paintTablet(); return; }
     if (t.dataset && t.dataset.act) {
@@ -1055,10 +1121,11 @@
         driving = false;
         bladeDown = false;
         strips = [];
-        cam.x = 2.55;
-        cam.z = 5.05;
-        cam.yaw = 0;
-        cam.pitch = -0.04;
+        const born = spawnCam();
+        cam.x = born.x;
+        cam.z = born.z;
+        cam.yaw = born.yaw;
+        cam.pitch = born.pitch;
         drivePose.x = PARK.x;
         drivePose.z = PARK.z;
         drivePose.yaw = PARK.yaw;
@@ -1084,6 +1151,7 @@
     const code = e.code || "";
     if (key === "tab") {
       e.preventDefault();
+      if (!atComputer()) { say("Компьютер в комнате отдыха"); return; }
       openTablet(!tabletOpen);
       return;
     }
@@ -1097,8 +1165,10 @@
     if (code === "KeyG" || key === "g") act("drive");
     if (code === "KeyE" || key === "e") {
       if (driving || nearMachine()) act("sit");
+      else if (atComputer()) openTablet(!tabletOpen);
+      else if (atTable() && (state.boxes || []).length) act("unpack");
       else if (atCounter() && state.queue[0]) act("serve");
-      else { spot = spot === "lift" ? null : "lift"; hudSig = ""; paintSpot(); }
+      else if (atLift()) { spot = spot === "lift" ? null : "lift"; hudSig = ""; paintSpot(); }
     }
     if ((code === "Space" || key === " ") && atCounter()) { e.preventDefault(); act("serve"); }
   });
@@ -1112,6 +1182,10 @@
   });
 
   window.addEventListener("resize", fit);
+  const tabBtn = document.getElementById("tab-btn");
+  if (tabBtn) tabBtn.hidden = true;
+  const computerLabel = document.querySelector("#tablet .tablet-head span");
+  if (computerLabel) computerLabel.textContent = "компьютер";
   if (auto && introOn()) {
     state.intro.done = true;
     if (!state.rack.length) state.rack.push({ id: "ski1", color: R.PAIR_COLORS[0], out: false });
