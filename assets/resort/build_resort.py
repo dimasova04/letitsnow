@@ -289,17 +289,34 @@ def build_shop():
         box("rest_door_shop_jamb", (W / 2, yy, doorH / 2), (0.28, 0.09, doorH), woodDark, root, 0.01)
     box("rest_door_shop_lintel", (W / 2, doorY, doorH), (0.28, doorW + 0.18, 0.12), woodDark, root, 0.01)
     box("rest_door_shop_threshold", (W / 2, doorY, 0.055), (0.4, doorW, 0.11), woodLight, root, 0.01)
-    # Окно во всю переднюю стену: рама + стекло, смотрит вверх на склон.
-    # В нижнем брусе — проём под окном (x -0.78..0.78): коллизия механики
-    # пускает игрока при |x| <= 0.7, косяки тамбура стоят на x = ±0.86.
+    # Окно во всю переднюю стену, но проём входа остаётся действительно пустым:
+    # стекло и подоконник разделены, центральной стойки между створками нет.
     seg_w = W / 2 - 0.78
     box("front_low_l", (-(0.78 + seg_w / 2), D / 2, 0.45), (seg_w, 0.2, 0.9), wood, root)
     box("front_low_r", (0.78 + seg_w / 2, D / 2, 0.45), (seg_w, 0.2, 0.9), wood, root)
     box("front_top", (0, D / 2, H - 0.25), (W, 0.2, 0.5), wood, root)
-    box("window", (0, D / 2, 1.85), (W - 0.6, 0.06, 1.8), shopGlass, root, 0.01)
-    for i in range(5):
+    sideGlassW = (W - 0.6) / 2 - 0.78
+    sideGlassX = 0.78 + sideGlassW / 2
+    box("window_l", (-sideGlassX, D / 2, 1.85), (sideGlassW, 0.06, 1.8), shopGlass, root, 0.01)
+    box("window_r", (sideGlassX, D / 2, 1.85), (sideGlassW, 0.06, 1.8), shopGlass, root, 0.01)
+    box("window_top", (0, D / 2, 2.45), (1.56, 0.06, 0.6), shopGlass, root, 0.01)
+    for i in (0, 1, 3, 4):
         box("mullion", (-W / 2 + 0.5 + i * (W - 1) / 4, D / 2, 1.85), (0.08, 0.16, 1.8), woodDark, root, 0.005)
-    box("sill", (0, D / 2 + 0.12, 0.92), (W, 0.3, 0.08), woodLight, root)
+    sillW = W / 2 - 0.78
+    sillX = 0.78 + sillW / 2
+    box("sill_l", (-sillX, D / 2 + 0.12, 0.92), (sillW, 0.3, 0.08), woodLight, root)
+    box("sill_r", (sillX, D / 2 + 0.12, 0.92), (sillW, 0.3, 0.08), woodLight, root)
+    # Петли находятся на внешних краях проёма. world3d.js вращает именно эти
+    # пустые группы вокруг GLB Y; створки открываются наружу, механика не меняется.
+    for side, hingeX, direction in (("left", -0.78, 1), ("right", 0.78, -1)):
+        hinge = bpy.data.objects.new("hall_door_" + side, None)
+        link_scene(hinge)
+        hinge.parent = root
+        hinge.location = (hingeX, D / 2 + 0.1, 0)
+        hinge.empty_display_size = 0.15
+        box("hall_door_slab_" + side, (direction * 0.37, 0, 1.025), (0.74, 0.055, 2.05), wood, hinge, 0.018)
+        box("hall_door_kick_" + side, (direction * 0.37, 0.035, 0.24), (0.62, 0.025, 0.32), woodDark, hinge, 0.012)
+        box("hall_door_handle_" + side, (direction * 0.62, 0.065, 1.02), (0.045, 0.09, 0.22), liftSteel if 'liftSteel' in globals() else roofMat, hinge, 0.015)
     # Стойка проката
     box("counter", (0, 1.2, 0.55), (4.6, 0.8, 1.0), woodDark, root)
     box("counter_top", (0, 1.2, 1.08), (4.8, 0.95, 0.08), woodLight, root)
@@ -792,18 +809,28 @@ def build_shaiba_line():
     signMat = M("M_LiftSign", (0.10, 0.20, 0.29), 0.55)
     signText = M("M_LiftSignText", (1.0, 0.82, 0.32), 0.45, emit=0.7)
     ys = [12, 32, 52, 70]
-    for y in ys:
+    # Первая опора ниже: у места посадки нет неестественно длинной подвески.
+    towerHeights = [4.6, 6.4, 6.4, 6.4]
+    def cable_offset(y):
+        if y <= ys[0]:
+            return towerHeights[0] - 0.1
+        for i in range(len(ys) - 1):
+            if y <= ys[i + 1]:
+                t = (y - ys[i]) / (ys[i + 1] - ys[i])
+                return (towerHeights[i] - 0.1) * (1 - t) + (towerHeights[i + 1] - 0.1) * t
+        return towerHeights[-1] - 0.1
+    for y, h in zip(ys, towerHeights):
         z = slope_z(18, y)
-        cyl("shaiba_tower", (18, y, z + 3.2), 0.16, 6.4, liftSteel, root)
-        box("shaiba_tower_arm", (18, y, z + 6.4), (2.6, 0.18, 0.18), liftSteel, root)
+        cyl("shaiba_tower", (18, y, z + h / 2), 0.16, h, liftSteel, root)
+        box("shaiba_tower_arm", (18, y, z + h), (2.6, 0.18, 0.18), liftSteel, root)
         for x in (17.4, 18.6):
-            cyl("shaiba_sheave", (x, y, z + 6.3), 0.32, 0.12, liftRed, root,
+            cyl("shaiba_sheave", (x, y, z + h - 0.1), 0.32, 0.12, liftRed, root,
                 (math.pi / 2, 0, 0), verts=24)
     for i in range(len(ys) - 1):
         y0, y1 = ys[i], ys[i + 1]
         for x in (17.4, 18.6):
-            p0 = mathutils.Vector((x, y0, slope_z(x, y0) + 6.3))
-            p1 = mathutils.Vector((x, y1, slope_z(x, y1) + 6.3))
+            p0 = mathutils.Vector((x, y0, slope_z(x, y0) + cable_offset(y0)))
+            p1 = mathutils.Vector((x, y1, slope_z(x, y1) + cable_offset(y1)))
             delta = p1 - p0
             cyl("shaiba_cable", (p0 + p1) / 2, 0.025,
                 delta.length, cableMat, root, delta.to_track_quat('Z', 'Y').to_euler())
@@ -813,7 +840,8 @@ def build_shaiba_line():
         link_scene(carrier)
         carrier.parent = root
         carrier.location = (17.4, y, slope_z(17.4, y))
-        cyl("shaiba_disk_stick", (0, 0, 3.15), 0.03, 6.3, liftSteel, carrier)
+        stickH = cable_offset(y)
+        cyl("shaiba_disk_stick", (0, 0, stickH / 2), 0.03, stickH, liftSteel, carrier)
         cyl("shaiba_disk", (0, 0, 0.6), 0.34, 0.09, liftRed, carrier, verts=24)
     # Направляющие очереди снизу и выхода сверху. Гости не едут по кругу:
     # входят на левую ветвь, сходят наверху, пустые носители возвращаются справа.

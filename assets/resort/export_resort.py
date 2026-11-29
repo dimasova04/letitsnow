@@ -22,7 +22,7 @@ def restore_selection(selected, active):
 
 
 def export_named(objects, filename):
-    assert objects and len(objects) <= 64, (filename, len(objects))
+    assert objects and len(objects) <= 80, (filename, len(objects))
     path = os.path.join(OUT, filename)
     old_selection = list(bpy.context.selected_objects)
     old_active = bpy.context.view_layer.objects.active

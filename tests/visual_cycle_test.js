@@ -5,6 +5,7 @@ const {
   snowfallIntensity,
   riderBodyYaw,
   shaibaLoopPose,
+  shaibaCableOffset,
   serpentineX,
   liftGuestX,
   liftTowVisible,
@@ -43,6 +44,15 @@ test('shaiba carriers follow a continuous closed loop', () => {
   assert.ok(Math.abs(bottomRight.z + 12) < 1e-6);
   assert.ok(Math.abs(wrapped.x - start.x) < 1e-9);
   assert.ok(Math.abs(wrapped.z - start.z) < 1e-9);
+});
+
+test('lower first tower has a short hanger and a smooth cable rise', () => {
+  assert.equal(shaibaCableOffset(-12), 4.5);
+  assert.equal(shaibaCableOffset(-22), 5.4);
+  assert.equal(shaibaCableOffset(-32), 6.3);
+  assert.equal(shaibaCableOffset(-70), 6.3);
+  assert.equal(shaibaCableOffset(-5), 4.5);
+  assert.equal(shaibaCableOffset(-75), 6.3);
 });
 
 test('downhill serpentine stays inside the cleared strip', () => {

@@ -40,6 +40,20 @@
     const a = d / radius;
     return { x: 18 + radius * Math.cos(a), z: -12 + radius * Math.sin(a) };
   }
+  function shaibaCableOffset(z) {
+    const stops = [{ z: -12, h: 4.5 }, { z: -32, h: 6.3 }, { z: -52, h: 6.3 }, { z: -70, h: 6.3 }];
+    if (z >= stops[0].z) return stops[0].h;
+    if (z <= stops[stops.length - 1].z) return stops[stops.length - 1].h;
+    for (let i = 0; i < stops.length - 1; i++) {
+      const a = stops[i];
+      const b = stops[i + 1];
+      if (z <= a.z && z >= b.z) {
+        const t = (a.z - z) / (a.z - b.z);
+        return a.h + (b.h - a.h) * t;
+      }
+    }
+    return stops[stops.length - 1].h;
+  }
   function serpentineX(baseX, z, seed, width) {
     const amplitude = Math.max(0, (typeof width === "number" ? width : 2.2) / 2 - 0.35);
     return baseX + Math.sin(z * 0.22 + (seed || 0)) * amplitude;
@@ -1030,6 +1044,13 @@
       geo.computeVertexNormals();
     }
     function mountHallDoors(model) {
+      const assetLeft = model.getObjectByName("hall_door_left");
+      const assetRight = model.getObjectByName("hall_door_right");
+      if (assetLeft && assetRight) {
+        hallDoors = { left: assetLeft, right: assetRight };
+        return;
+      }
+      // Совместимость со старым shop.glb: процедурные створки остаются фолбэком.
       const wood = new THREE.MeshStandardMaterial({ color: 0x6a4226, roughness: 0.72 });
       function leaf(hingeX, dir) {
         const g = new THREE.Group();
@@ -1479,6 +1500,16 @@
           disk.position.x = pose.x;
           disk.position.z = pose.z;
           disk.position.y = snowY(pose.x, pose.z + hillShift.z) - hillShift.y;
+          const stick = disk.children.find(function (o) { return o.name.indexOf("shaiba_disk_stick") === 0; });
+          if (stick && stick.geometry) {
+            if (!stick.userData.baseLength) {
+              stick.geometry.computeBoundingBox();
+              stick.userData.baseLength = stick.geometry.boundingBox.max.y - stick.geometry.boundingBox.min.y;
+            }
+            const stickLength = shaibaCableOffset(pose.z);
+            stick.position.y = stickLength / 2;
+            stick.scale.y = stickLength / stick.userData.baseLength;
+          }
         }
         if (liftOn) for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
       }
@@ -2298,6 +2329,7 @@
       snowfallIntensity: snowfallIntensity,
       riderBodyYaw: riderBodyYaw,
       shaibaLoopPose: shaibaLoopPose,
+      shaibaCableOffset: shaibaCableOffset,
       serpentineX: serpentineX,
       liftGuestX: liftGuestX,
       liftTowVisible: liftTowVisible,
