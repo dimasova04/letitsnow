@@ -25,6 +25,29 @@
     const next = z - 1.1 * 0.016;
     return next < -70 ? -12 : next;
   }
+  function shaibaLoopPose(distance) {
+    const straight = 58;
+    const radius = 0.6;
+    const arc = Math.PI * radius;
+    const perimeter = straight * 2 + arc * 2;
+    let d = ((distance % perimeter) + perimeter) % perimeter;
+    if (d > perimeter - 1e-9) d = 0;
+    if (d < straight) return { x: 17.4, z: -12 - d };
+    d -= straight;
+    if (d < arc) {
+      const a = d / radius;
+      return { x: 18 - radius * Math.cos(a), z: -70 - radius * Math.sin(a) };
+    }
+    d -= arc;
+    if (d < straight) return { x: 18.6, z: -70 + d };
+    d -= straight;
+    const a = d / radius;
+    return { x: 18 + radius * Math.cos(a), z: -12 + radius * Math.sin(a) };
+  }
+  function serpentineX(baseX, z, seed, width) {
+    const amplitude = Math.max(0, (typeof width === "number" ? width : 2.2) / 2 - 0.35);
+    return baseX + Math.sin(z * 0.22 + (seed || 0)) * amplitude;
+  }
 
   function create(canvas) {
     const THREE = window.THREE;
@@ -351,6 +374,30 @@
     machineAnchor.position.set(-5.4, 0, -1.1);
     machineAnchor.rotation.y = -Math.PI / 2;
     scene.add(machineAnchor);
+    // Rider sits on the snowmobile seat (anchor -X is the nose). Hidden until seated.
+    const driver = new THREE.Group();
+    driver.visible = false;
+    driver.position.set(0.22, 0.06, 0);
+    driver.rotation.y = -Math.PI / 2;
+    machineAnchor.add(driver);
+    function sitOnSeat(fig) {
+      fig.traverse(function (o) {
+        if (!o.name) return;
+        const side = o.name.indexOf(".001") >= 0 ? 1 : -1;
+        if (o.name === "leg" || o.name === "leg.001") {
+          o.rotation.set(-Math.PI / 2, 0, 0);
+          o.position.set(side * 0.106, 0.7, 0.36);
+        } else if (o.name === "boot" || o.name === "boot.001") {
+          o.rotation.set(-0.3, 0, 0);
+          o.position.set(side * 0.106, 0.64, 0.7);
+        } else if (o.name === "arm" || o.name === "arm.001") {
+          o.rotation.set(1.05, 0, side * -0.2);
+          o.position.set(side * 0.26, 0.98, 0.2);
+        } else if (o.name === "glove" || o.name === "glove.001") {
+          o.position.set(side * 0.2, 0.86, 0.46);
+        }
+      });
+    }
 
     const sled = snowmobile();
     machineAnchor.add(sled);
@@ -487,7 +534,13 @@
     const stripGeo = new THREE.PlaneGeometry(1, 1);
     stripGeo.rotateX(-Math.PI / 2);
     const stripMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
     });
     for (let lv = 0; lv < 5; lv++) {
       (function (level) {
@@ -585,13 +638,12 @@
           gear.add(ski);
         }
       }
-      // Жердь с диском шайбы: видна только в фазе "up" — гость стоит на снегу
-      // и держит её (SYNC.md: стартовый подъёмник — одноместная шайба).
+      // Диск шайбы между ног; лыжник смотрит прямо, сноубордист — боком.
       const tow = new THREE.Group();
-      const towPole = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.2, 0.03), mat(0x2a3138, { metalness: 0.4 }));
-      towPole.position.set(0.16, 1.55, 0);
+      const towPole = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.56, 0.03), mat(0x2a3138, { metalness: 0.4 }));
+      towPole.position.set(0, 1.5, 0);
       const towDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.035, 14), mat(0xe8b23a, { roughness: 0.5 }));
-      towDisc.position.set(0.16, 0.95, 0);
+      towDisc.position.set(0, 0.72, 0);
       tow.add(towPole, towDisc);
       tow.visible = false;
       g.add(tow);
@@ -601,7 +653,7 @@
       return g;
     }
 
-    function syncRiders(list) {
+    function syncRiders(list, rideWidth) {
       while (ridersRoot.children.length > list.length) {
         ridersRoot.remove(ridersRoot.children[ridersRoot.children.length - 1]);
       }
@@ -622,8 +674,10 @@
         let rx = typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3;
         const rz = typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4;
         const ry = typeof r.yaw === "number" ? r.yaw : 0;
-        // Подъём и спуск идут по жёлтой полосе (x 14.4…17.4), не по всему холму.
+        // Подъём прямой; на спуске графика добавляет небольшую змейку внутри полосы.
         const riding = ph === "up" || ph === "down";
+        if (riding) rx = Math.max(14.4, Math.min(17.4, rx));
+        if (ph === "down") rx = serpentineX(rx, rz, fig.userData.seed, rideWidth);
         if (riding) rx = Math.max(14.4, Math.min(17.4, rx));
         fig.position.set(rx, snowY(rx, rz), rz);
         fig.rotation.y = ry;
@@ -769,12 +823,66 @@
       if (!model) return;
       model.position.copy(hillShift);
       scene.add(model);
+      // Same prepared hill, set beside the run. The piste copy stays.
+      // Left spans x −56…−28, right spans x 32…60: outside the yard,
+      // the snowmobile and the yellow lane (x 14.4…17.4).
+      const leftHill = model.clone(true);
+      leftHill.position.set(-42, hillShift.y, hillShift.z);
+      scene.add(leftHill);
+      const rightHill = model.clone(true);
+      rightHill.position.set(46, hillShift.y, hillShift.z);
+      scene.add(rightHill);
       fallbackPeaks.visible = false;
       camera.far = 360;
       camera.updateProjectionMatrix();
       scene.fog.near = 55;
       scene.fog.far = 240;
     });
+    const pineTpls = [null, null, null];
+    let pinesPlaced = false;
+    function forestSpots() {
+      const spots = [];
+      function add(x, z, kind) {
+        const onRidge = Math.abs(x) > 20;
+        spots.push({
+          x: x,
+          z: z,
+          y: snowY(onRidge ? 0 : x, z),
+          kind: kind,
+          yaw: Math.abs((x * 12.3 + z) % 6.28),
+        });
+      }
+      for (let i = 0; i < 10; i++) add(-42, -50 - i * 8, i % 3);
+      for (let i = 0; i < 10; i++) add(46, -50 - i * 8, (i + 1) % 3);
+      [[-36, -12], [-34, -24], [-38, -32], [34, -12], [38, -24], [36, -32]].forEach(function (p, i) {
+        add(p[0], p[1], i % 3);
+      });
+      [[-8, -127], [-2, -127], [4, -127], [10, -127]].forEach(function (p, i) {
+        add(p[0], p[1], i % 3);
+      });
+      return spots;
+    }
+    function tryPines() {
+      if (pinesPlaced || !pineTpls[0] || !pineTpls[1] || !pineTpls[2]) return;
+      pinesPlaced = true;
+      const root = new THREE.Group();
+      scene.add(root);
+      forestSpots().forEach(function (s) {
+        const tree = pineTpls[s.kind].clone(true);
+        tree.position.set(s.x, s.y, s.z);
+        tree.rotation.y = s.yaw;
+        root.add(tree);
+      });
+    }
+    for (let pi = 0; pi < 3; pi++) {
+      (function (kind) {
+        loadResort("pine_" + kind + ".glb", function (model) {
+          if (!model) return;
+          pineTpls[kind] = model;
+          tryPines();
+        });
+      })(pi);
+    }
     loadResort("mountain_range.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
@@ -829,6 +937,19 @@
       return a1.y;
     }
     let liftTravel = 0;
+    let shaibaTravel = 0;
+    const SHAIBA_MAX_CARRIERS = 12;
+    function syncShaibaCarrierCount(count) {
+      if (!shaibaLineModel || !shaibaDisks.length) return;
+      const n = Math.max(1, Math.min(SHAIBA_MAX_CARRIERS, Math.round(count)));
+      while (shaibaDisks.length < n) {
+        const copy = shaibaDisks[0].clone(true);
+        copy.name = "shaiba_carrier_pool_" + shaibaDisks.length;
+        shaibaDisks[0].parent.add(copy);
+        shaibaDisks.push(copy);
+      }
+      for (let i = 0; i < shaibaDisks.length; i++) shaibaDisks[i].visible = i < n;
+    }
     loadResort("lift_shaiba_line.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
@@ -963,6 +1084,9 @@
       while (guest.children.length) guest.remove(guest.children[0]);
       const fig = model.clone(true);
       guest.add(fig);
+      const seated = model.clone(true);
+      sitOnSeat(seated);
+      driver.add(seated);
       while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
     });
     loadResort("ski.glb", function (model) {
@@ -1046,7 +1170,7 @@
           gmEl.hidden = true;
         }
       }
-      syncRiders(opts.rentals || []);
+      syncRiders(opts.rentals || [], opts.rideWidth);
       syncStrips(Array.isArray(opts.strips) ? opts.strips : []);
       syncGuide(opts.phase === "groom" ? opts.guide : null);
       guest.visible = opts.phase === "open" && opts.queue > 0;
@@ -1098,6 +1222,7 @@
         const gy = typeof drive.y === "number" ? drive.y : 0;
         machineAnchor.position.set(drive.x, gy, drive.z);
         machineAnchor.rotation.y = yaw - Math.PI / 2; // нос на (-sin yaw, 0, -cos yaw)
+        driver.visible = true;
       } else if (activeBay >= 0) {
         machineAnchor.position.set(GARAGE_X, 0, baySlots[activeBay].position.z);
         machineAnchor.rotation.y = Math.PI; // носом к фасаду гаража
@@ -1110,6 +1235,7 @@
         machineAnchor.position.set(-5.4, 0, -1.1);
         machineAnchor.rotation.y = -Math.PI / 2;
       }
+      if (!drive) driver.visible = false;
       showRackGear(skiRackModel, opts.rackStock);
       showRackGear(boardRackModel, opts.boardRackStock);
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
@@ -1177,7 +1303,7 @@
         sk.position.set(sx, snowY(sx, sz), sz);
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
-      // На старте — только две таблетки. Кресла появляются с opts.lift >= 2;
+      // На старте — шайба. Кресла появляются с opts.lift >= 2;
       // без поля уровня безопасный вид — шайба, как в SYNC.md.
       const liftOn = opts.liftRunning === true;
       const liftLevel = typeof opts.lift === "number" ? Math.max(0, Math.min(4, Math.round(opts.lift))) : 0;
@@ -1203,13 +1329,19 @@
           if (pl.position.z < -26.2) pl.position.z = -7.8;
         }
       }
-      if (liftOn && liftLevel === 0) {
+      if (liftLevel === 0) {
+        const carrierCount = typeof opts.liftCarriers === "number" ? opts.liftCarriers : 2;
+        syncShaibaCarrierCount(carrierCount);
+        if (liftOn) shaibaTravel += 1.1 * 0.016;
+        const loopLength = 116 + Math.PI * 1.2;
         for (let di = 0; di < shaibaDisks.length; di++) {
           const disk = shaibaDisks[di];
-          disk.position.z = shaibaCarrierZ(disk.position.z, liftOn, liftLevel);
-          disk.position.y = snowY(disk.position.x, disk.position.z + hillShift.z) - hillShift.y;
+          const pose = shaibaLoopPose(shaibaTravel + di * loopLength / Math.max(1, Math.min(SHAIBA_MAX_CARRIERS, Math.round(carrierCount))));
+          disk.position.x = pose.x;
+          disk.position.z = pose.z;
+          disk.position.y = snowY(pose.x, pose.z + hillShift.z) - hillShift.y;
         }
-        for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
+        if (liftOn) for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
       }
       // Серый покров горного склона тает по мере раскатки (groomPct 0..100).
       if (typeof opts.groomPct === "number") {
@@ -1630,7 +1762,7 @@
       const n = Math.min(list.length, 160);
       while (stripPool.length < n) {
         const m = new THREE.Mesh(stripGeo, stripMat);
-        m.renderOrder = 3;
+        m.renderOrder = 6;
         stripsRoot.add(m);
         stripPool.push(m);
       }
@@ -2046,7 +2178,14 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { sleepNight: sleepNight, snowfallIntensity: snowfallIntensity, riderBodyYaw: riderBodyYaw, shaibaCarrierZ: shaibaCarrierZ };
+    module.exports = {
+      sleepNight: sleepNight,
+      snowfallIntensity: snowfallIntensity,
+      riderBodyYaw: riderBodyYaw,
+      shaibaCarrierZ: shaibaCarrierZ,
+      shaibaLoopPose: shaibaLoopPose,
+      serpentineX: serpentineX,
+    };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };
 })();

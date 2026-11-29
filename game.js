@@ -192,9 +192,12 @@
     }
     // Rest-room opening from the shop: world (4.4, 2.5), about 1.1 m wide.
     if (x >= 3.2 && x <= 4.7 && z >= 1.9 && z <= 3.1) return true;
-    // Porch stops at the front glass. The door leaf is not in shop.glb.
-    if (Math.abs(x) <= 1.25 && z >= -1.75 && z <= -0.05) return true;
-    if (z > -0.08 && z < 0.4 && Math.abs(x) <= 3.75) return false;
+    // Front opening between the porch jambs. The low wall stops at |x| 0.78.
+    // There is still no door leaf; the glass covers this slot and is not a wall.
+    if (Math.abs(x) <= 0.72 && z >= -0.35 && z <= 0.55) return true;
+    // Porch deck, in front of the jambs. The side walls stay closed.
+    if (Math.abs(x) <= 1.2 && z >= -1.75 && z <= -0.2) return true;
+    if (z > -0.2 && z < 0.4 && Math.abs(x) <= 3.75) return false;
     // Rest room beside the shop, open toward the slope.
     if (x >= 4.5 && x <= 9.9 && z >= 0.45 && z <= 4.75) return true;
     if (z <= 0.25 && z >= -125 && Math.abs(x) <= 24) return true;
@@ -1179,7 +1182,15 @@
       requestAnimationFrame(step);
       return;
     }
-    if (window.SnowAudio) window.SnowAudio.syncDay(state.day || 1);
+    if (window.SnowAudio) {
+      window.SnowAudio.syncDay(state.day || 1);
+      let rev = 0;
+      if (driving) {
+        if (forwardHeld()) rev = 1;
+        else if (backHeld()) rev = 0.4;
+      }
+      if (window.SnowAudio.engine) window.SnowAudio.engine(driving, rev);
+    }
     const dt = Math.min(0.25, (now - lastTick) / 1000) * speed;
     lastTick = now;
     if (dt > 0) {

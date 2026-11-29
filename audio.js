@@ -110,6 +110,74 @@
     timer = setInterval(playNote, 1900);
   }
 
+  let engineGain = null;
+  let engineFilter = null;
+  let engineOsc = null;
+
+  function ensureEngine() {
+    if (engineGain || !ctx) return;
+    engineGain = ctx.createGain();
+    engineGain.gain.value = 0.0001;
+    engineFilter = ctx.createBiquadFilter();
+    engineFilter.type = "lowpass";
+    engineFilter.frequency.value = 240;
+    engineFilter.Q.value = 0.7;
+    engineFilter.connect(engineGain);
+    engineGain.connect(master);
+    const noiseData = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const samples = noiseData.getChannelData(0);
+    let n = 0;
+    for (let i = 0; i < samples.length; i++) {
+      n = (n * 16807 + 11) % 2147483647;
+      samples[i] = n / 2147483647 * 2 - 1;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseData;
+    noise.loop = true;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.value = 0.22;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = "bandpass";
+    noiseFilter.frequency.value = 85;
+    noiseFilter.Q.value = 0.6;
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(engineFilter);
+    noise.start();
+    engineOsc = [];
+    [52, 53.4, 104].forEach(function (freq, i) {
+      const osc = ctx.createOscillator();
+      osc.type = i === 2 ? "triangle" : "sawtooth";
+      osc.frequency.value = freq;
+      const gain = ctx.createGain();
+      gain.gain.value = i === 2 ? 0.22 : 0.11;
+      osc.connect(gain);
+      gain.connect(engineFilter);
+      osc.start();
+      engineOsc.push(osc);
+    });
+  }
+
+  // Idle while someone is sitting on the snowmobile, higher with the throttle.
+  // The settings slider is master.gain, so this follows it.
+  function engine(on, rev) {
+    if (!on) {
+      if (engineGain && ctx) engineGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.1);
+      return;
+    }
+    if (!ensure()) return;
+    if (ctx.state === "suspended") ctx.resume();
+    ensureEngine();
+    const t = Math.max(0, Math.min(1, Number(rev) || 0));
+    const wobble = 1 + Math.sin(ctx.currentTime * (7 + t * 16)) * (0.012 + t * 0.02);
+    const base = (48 + t * 42) * wobble;
+    engineOsc[0].frequency.setTargetAtTime(base, ctx.currentTime, 0.05);
+    engineOsc[1].frequency.setTargetAtTime(base * 1.035, ctx.currentTime, 0.05);
+    engineOsc[2].frequency.setTargetAtTime(base * 2, ctx.currentTime, 0.05);
+    engineFilter.frequency.setTargetAtTime(200 + t * 520, ctx.currentTime, 0.08);
+    engineGain.gain.setTargetAtTime(0.16 + t * 0.3, ctx.currentTime, 0.06);
+  }
+
   function hum() {
     if (volume <= 0 || !ensure()) return;
     if (ctx.state === "suspended") ctx.resume();
@@ -124,5 +192,6 @@
     start: start,
     syncDay: syncDay,
     hum: hum,
+    engine: engine,
   };
 })();
