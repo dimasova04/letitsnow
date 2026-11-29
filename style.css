@@ -65,19 +65,12 @@ h1 {
   font-size: 18px;
 }
 
-.tablet-btn, button.primary, .walk button, #tablet-tabs button, #spot button, #bubble button {
+button.primary, .walk button, #tablet-tabs button, #spot button, #bubble button {
   border: 2px solid #3d4d63;
   background: #243044;
   border-radius: 8px;
   padding: 8px 12px;
   cursor: pointer;
-}
-
-.tablet-btn {
-  background: var(--magenta);
-  border-color: #ff7ab8;
-  color: white;
-  font-weight: 700;
 }
 
 kbd {

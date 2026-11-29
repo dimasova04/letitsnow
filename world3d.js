@@ -150,6 +150,70 @@
     benchPerson(-2.15, 2.55);
     rackPerson(-2.55, 1.55);
 
+    // Стол для коробок с заказами (SYNC.md «Обучение»): у общей лыжной
+    // стойки. Координаты — из контракта; механика шлёт те же x/z в opts.boxes.
+    const TABLE_POS = { x: -1.55, z: 2.35 };
+    addBox(TABLE_POS.x, 0.36, TABLE_POS.z, 0.9, 0.72, 0.5, mat(0x4a2c1c), true);
+    addBox(TABLE_POS.x, 0.75, TABLE_POS.z, 1.0, 0.06, 0.6, counterMat, true);
+
+    // Компьютер вместо планшета (SYNC.md «Обучение»): столик у задней стены
+    // в той точке, где механика ловит E/Tab. Заказы и найм — только здесь.
+    (function computerDesk() {
+      const x = -2.15, z = 5.85;
+      addBox(x, 0.36, z, 0.8, 0.72, 0.44, wallMat, true);
+      addBox(x, 0.75, z, 0.9, 0.06, 0.5, counterMat, true);
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.06), mat(0x22262c));
+      stand.position.set(x, 0.85, z - 0.05);
+      scene.add(stand);
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.32, 0.03), mat(0x10161d, { roughness: 0.35 }));
+      screen.position.set(x, 1.08, z - 0.07);
+      screen.rotation.x = -0.1;
+      scene.add(screen);
+      const glow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.26, 0.006),
+        mat(0x9fd6ff, { emissive: 0x9fd6ff, emissiveIntensity: 0.85, roughness: 0.4 })
+      );
+      glow.position.set(x, 1.08, z - 0.052);
+      glow.rotation.x = -0.1;
+      scene.add(glow);
+      addBox(x, 0.79, z - 0.24, 0.36, 0.02, 0.15, mat(0x22262c), false);
+    })();
+
+    // Полки наград (SYNC.md «Обучение»): кубки двух видов из opts.awards
+    // { ski, board } — до отдельной комнаты отдыха висят над компьютером.
+    const AWARD_POS = { x: -2.15, z: 5.9 };
+    addBox(AWARD_POS.x, 1.55, AWARD_POS.z, 1.1, 0.05, 0.26, mat(0x5c3a2c), true);
+    addBox(AWARD_POS.x, 2.05, AWARD_POS.z, 1.1, 0.05, 0.26, mat(0x5c3a2c), true);
+    const awardSki = [], awardBoard = [];
+    function makeCup(board) {
+      const g = new THREE.Group();
+      const gold = mat(0xd9a441, { roughness: 0.28, metalness: 0.85 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.1), gold);
+      base.position.y = 0.015;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.022, 0.07, 10), gold);
+      stem.position.y = 0.065;
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.03, 0.1, 12), gold);
+      bowl.position.y = 0.15;
+      const mark = new THREE.Mesh(
+        new THREE.BoxGeometry(board ? 0.05 : 0.014, board ? 0.05 : 0.15, 0.006),
+        mat(board ? 0x22262c : 0xf4f0e6, { roughness: 0.4 })
+      );
+      mark.position.set(0, board ? 0.1 : 0.17, 0.05);
+      g.add(base, stem, bowl, mark);
+      g.traverse(function (o) { o.castShadow = true; });
+      g.visible = false;
+      scene.add(g);
+      return g;
+    }
+    for (let i = 0; i < 3; i++) {
+      const c = makeCup(false);
+      c.position.set(AWARD_POS.x - 0.34 + i * 0.34, 1.575, AWARD_POS.z);
+      awardSki.push(c);
+      const b = makeCup(true);
+      b.position.set(AWARD_POS.x - 0.34 + i * 0.34, 2.075, AWARD_POS.z);
+      awardBoard.push(b);
+    }
+
     // Табло стоек: реальные числа присылает механика (SYNC.md:
     // «Уточнение стойки лыж» — opts.rackStock, «Сноуборды» — opts.boardRackStock).
     const rackPanel = makeStockPanel("В НАЛИЧИИ: 6 ПАР");
@@ -183,7 +247,8 @@
     );
     cable.position.set(1.6, 3.35, -16);
     lift.add(cable);
-    for (let i = 0; i < 6; i++) chair(lift, 1.6, -8 - i * 3.1);
+    const liftChairs = [];
+    for (let i = 0; i < 6; i++) liftChairs.push(chair(lift, 1.6, -8 - i * 3.1));
     scene.add(lift);
 
     // Машины: 5 уровней прогрессии (SYNC.md). GLB-модели из
@@ -456,6 +521,62 @@
       driveDown: { p: [-5.15, 1.85, -1.35], t: [0.2, 1.5, 4] },
     };
 
+    // Коробки с заказами: полный снимок opts.boxes [{ id, color, x, z }]
+    // (SYNC.md «Обучение»). Картонная коробка с цветной лентой пары, до 12 шт
+    // на столе в два яруса; x/z в списке одинаковые (якорь стола), раскладку
+    // по столу графика делает сама.
+    const orderBoxes = [];
+    function makeOrderBox() {
+      const g = new THREE.Group();
+      const cardboard = mat(0xb98a56, { roughness: 0.85 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.22), cardboard);
+      body.position.y = 0.1;
+      body.castShadow = true;
+      g.add(body);
+      const tapeH = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.05, 0.23), mat(0xf4f0e6, { roughness: 0.6 }));
+      tapeH.position.y = 0.1;
+      g.add(tapeH);
+      const tapeV = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.205, 0.23), mat(0xf4f0e6, { roughness: 0.6 }));
+      tapeV.position.y = 0.1;
+      g.add(tapeV);
+      g.userData.tapeH = tapeH;
+      g.userData.tapeV = tapeV;
+      g.visible = false;
+      scene.add(g);
+      return g;
+    }
+    function syncBoxes(list) {
+      const n = Math.min(list.length, 12);
+      while (orderBoxes.length < n) orderBoxes.push(makeOrderBox());
+      for (let i = 0; i < orderBoxes.length; i++) {
+        const b = orderBoxes[i];
+        if (i >= n) { b.visible = false; continue; }
+        const it = list[i] || {};
+        b.visible = true;
+        const col = typeof it.color === "number" ? it.color : 0xf4f0e6;
+        b.userData.tapeH.material.color.setHex(col);
+        b.userData.tapeV.material.color.setHex(col);
+        const col3 = i % 3, row = Math.floor(i / 3) % 2, layer = Math.floor(i / 6);
+        b.position.set(
+          TABLE_POS.x - 0.32 + col3 * 0.32,
+          0.78 + layer * 0.21,
+          TABLE_POS.z - 0.13 + row * 0.26
+        );
+        b.rotation.y = (i % 2 ? -1 : 1) * 0.06;
+      }
+    }
+
+    // Кубки на полках: counts из opts.awards { ski, board }. Достижений в
+    // каждой группе по 3 — больше трёх не показываем.
+    function syncAwards(a) {
+      const ski = a && typeof a.ski === "number" ? Math.max(0, Math.min(3, Math.round(a.ski))) : 0;
+      const board = a && typeof a.board === "number" ? Math.max(0, Math.min(3, Math.round(a.board))) : 0;
+      for (let i = 0; i < 3; i++) {
+        awardSki[i].visible = i < ski;
+        awardBoard[i].visible = i < board;
+      }
+    }
+
     function frame(opts) {
       clock.t += 0.016;
       const mode = opts.mode || "counter";
@@ -601,6 +722,8 @@
       } else {
         boardPanel.visible = false;
       }
+      syncBoxes(Array.isArray(opts.boxes) ? opts.boxes : []);
+      syncAwards(opts.awards);
       syncInjured(opts.injuries || []);
       const pos = flakes.geometry.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -628,6 +751,19 @@
         );
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
+      // Подъёмник «Верёвка»: кресла крутятся по канату, только когда механика
+      // шлёт opts.liftRunning; иначе подъёмник стоит (SYNC.md «Обучение»).
+      const liftOn = opts.liftRunning === true;
+      for (let li = 0; li < liftChairs.length; li++) {
+        const ch = liftChairs[li];
+        if (liftOn) {
+          ch.position.z -= 1.1 * 0.016;
+          if (ch.position.z < -26.2) ch.position.z = -7.8;
+          ch.rotation.x = Math.sin(clock.t * 1.4 + li * 1.1) * 0.03;
+        } else {
+          ch.rotation.x *= 0.95;
+        }
+      }
       renderer.render(scene, camera);
     }
 
@@ -843,12 +979,16 @@
     }
 
     function chair(group, x, z) {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
       const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, 0.28), mat(0xe23e57, { roughness: 0.45 }));
-      seat.position.set(x - 0.35, 2.85, z);
+      seat.position.set(-0.35, 2.85, 0);
       const hanger = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.5, 0.04), mat(0x2a3138, { metalness: 0.4 }));
-      hanger.position.set(x - 0.15, 3.15, z);
+      hanger.position.set(-0.15, 3.15, 0);
       seat.userData.kind = "lift";
-      group.add(seat, hanger);
+      g.add(seat, hanger);
+      group.add(g);
+      return g;
     }
 
     function snowmobile() {
