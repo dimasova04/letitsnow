@@ -235,6 +235,11 @@
     if (z < GUIDE.z0 || z > GUIDE_FOOT) return false;
     return groundY(x, z) >= GROOM_RISE;
   }
+  function nearLane(x, z) {
+    if (x < GUIDE.x0 - 0.8 || x > GUIDE.x1 + 0.8) return false;
+    if (z < GUIDE.z0 - 0.4 || z > GUIDE_FOOT + 0.6) return false;
+    return groundY(x, z) >= GROOM_RISE - 0.08;
+  }
   function resetPass() {
     strips = [];
     bladeDown = false;
@@ -290,49 +295,30 @@
     }
     return n / total;
   }
-  function clipToGroom(piece) {
-    let x0 = piece.x - piece.w / 2;
-    let x1 = piece.x + piece.w / 2;
-    let z0 = piece.z - piece.l / 2;
-    let z1 = piece.z + piece.l / 2;
-    x0 = Math.max(x0, GUIDE.x0);
-    x1 = Math.min(x1, GUIDE.x1);
-    z0 = Math.max(z0, GUIDE.z0);
-    z1 = Math.min(z1, GUIDE.z1);
-    const cx = (x0 + x1) / 2;
-    let guard = 0;
-    while (z1 - z0 > 0.12 && groundY(cx, z1) < GROOM_RISE && guard < 40) {
-      z1 -= 0.15;
-      guard += 1;
-    }
-    if (x1 - x0 < 0.08 || z1 - z0 < 0.08) return null;
-    if (groundY(cx, (z0 + z1) / 2) < GROOM_RISE) return null;
-    return { x: cx, z: (z0 + z1) / 2, w: x1 - x0, l: z1 - z0 };
-  }
-  function stampStrip(dist) {
-    if (!onGroom(drivePose.x, drivePose.z)) return;
-    const width = R.machineStats(state).width;
-    const alongZ = Math.abs(Math.cos(drivePose.yaw)) >= Math.abs(Math.sin(drivePose.yaw));
-    const piece = clipToGroom(alongZ
-      ? { x: drivePose.x, z: drivePose.z, w: width, l: Math.max(0.35, dist) }
-      : { x: drivePose.x, z: drivePose.z, w: Math.max(0.35, dist), l: width });
-    if (!piece) return;
+  function stampStrip(zFrom, zTo) {
+    if (!nearLane(drivePose.x, drivePose.z) && !nearLane(drivePose.x, zFrom)) return;
+    let a = Math.min(zFrom, zTo);
+    let b = Math.max(zFrom, zTo);
+    a = Math.max(a, GUIDE.z0);
+    b = Math.min(b, GUIDE_FOOT);
+    if (b - a < 0.05) return;
+    const piece = {
+      x: (GUIDE.x0 + GUIDE.x1) / 2,
+      z: (a + b) / 2,
+      w: GUIDE.x1 - GUIDE.x0,
+      l: b - a,
+    };
     const last = strips[strips.length - 1];
-    if (last && Math.abs(last.w - piece.w) < 0.08 && Math.abs(last.x - piece.x) < Math.max(0.25, width * 0.35)) {
-      const z0 = Math.min(last.z - last.l / 2, piece.z - piece.l / 2);
-      const z1 = Math.max(last.z + last.l / 2, piece.z + piece.l / 2);
-      if (z1 - z0 <= last.l + piece.l + 0.35) {
-        const grown = clipToGroom({ x: last.x, z: (z0 + z1) / 2, w: last.w, l: Math.max(0.35, z1 - z0) });
-        if (grown) { last.x = grown.x; last.z = grown.z; last.w = grown.w; last.l = grown.l; }
-        return;
-      }
-    }
-    if (last && Math.abs(last.l - piece.l) < 0.08 && Math.abs(last.z - piece.z) < Math.max(0.25, width * 0.35)) {
-      const x0 = Math.min(last.x - last.w / 2, piece.x - piece.w / 2);
-      const x1 = Math.max(last.x + last.w / 2, piece.x + piece.w / 2);
-      if (x1 - x0 <= last.w + piece.w + 0.35) {
-        const grown = clipToGroom({ x: (x0 + x1) / 2, z: last.z, w: Math.max(0.35, x1 - x0), l: last.l });
-        if (grown) { last.x = grown.x; last.z = grown.z; last.w = grown.w; last.l = grown.l; }
+    if (last && Math.abs(last.x - piece.x) < 0.2) {
+      const lz0 = last.z - last.l / 2;
+      const lz1 = last.z + last.l / 2;
+      if (b >= lz0 - 0.6 && a <= lz1 + 0.6) {
+        const nz0 = Math.min(lz0, a);
+        const nz1 = Math.max(lz1, b);
+        last.z = (nz0 + nz1) / 2;
+        last.l = nz1 - nz0;
+        last.w = piece.w;
+        last.x = piece.x;
         return;
       }
     }
@@ -1166,7 +1152,7 @@
         else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
         else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
         const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
-        if (bladeDown && onGroom(ox, oz) && onGroom(drivePose.x, drivePose.z) && moved > 0.04) stampStrip(moved);
+        if (bladeDown && moved > 0.02 && (nearLane(ox, oz) || nearLane(drivePose.x, drivePose.z))) stampStrip(oz, drivePose.z);
       } else {
         let fwd = 0;
         let strafe = 0;

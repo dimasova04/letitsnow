@@ -17,6 +17,9 @@
     if (phase > 24) return (28 - phase) / 4;
     return 1;
   }
+  function riderBodyYaw(id) {
+    return /^board/.test(id || "") ? Math.PI / 2 : 0;
+  }
 
   function create(canvas) {
     const THREE = window.THREE;
@@ -896,30 +899,6 @@
     function inBox(x, z, b) {
       return x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1;
     }
-    function cameraHitsWall(x, z, px, pz) {
-      if (!inBox(px, pz, SHOP_BOX) && inBox(x, z, SHOP_BOX)) return true;
-      if (!inBox(px, pz, REST_BOX) && inBox(x, z, REST_BOX)) return true;
-      return false;
-    }
-    function fitBack(px, pz, lx, lz, maxBack) {
-      function clear(dist) {
-        const steps = 8;
-        for (let i = 1; i <= steps; i++) {
-          const t = i / steps;
-          if (cameraHitsWall(px - lx * dist * t, pz - lz * dist * t, px, pz)) return false;
-        }
-        return true;
-      }
-      if (clear(maxBack)) return maxBack;
-      let lo = 0;
-      let hi = maxBack;
-      for (let n = 0; n < 10; n++) {
-        const mid = (lo + hi) / 2;
-        if (clear(mid)) lo = mid;
-        else hi = mid;
-      }
-      return lo;
-    }
 
     function frame(opts) {
       clock.t += 0.016;
@@ -934,27 +913,31 @@
         const gy = typeof drive.y === "number" ? drive.y : 0;
         const orbit = yaw + (typeof drive.orbit === "number" ? drive.orbit : 0);
         const camPitch = typeof drive.camPitch === "number" ? drive.camPitch : 0;
-        const height = Math.max(1.2, 4.25 - Math.sin(camPitch) * 6);
-        look.set(drive.x + Math.sin(orbit) * 11, gy + 1.35 + height, drive.z + Math.cos(orbit) * 11);
+        look.set(drive.x + Math.sin(orbit) * 11, gy + 5.6, drive.z + Math.cos(orbit) * 11);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
         else chasePos.lerp(look, 1 - Math.exp(-0.016 * 7));
         camera.position.copy(chasePos);
-        camera.lookAt(drive.x, gy + 1.35, drive.z);
+        const aim = 11;
+        camera.lookAt(
+          drive.x - Math.sin(orbit) * aim * 0.15,
+          gy + 1.61 + Math.sin(camPitch) * aim,
+          drive.z - Math.cos(orbit) * aim * 0.15
+        );
       } else if (opts.camera && typeof opts.camera.x === "number") {
         chaseInit = false;
         const yaw = opts.camera.yaw || 0;
-        const pitch = Math.max(-1.05, Math.min(1.05, opts.camera.pitch || 0));
+        const pitch = Math.max(-1.15, Math.min(1.15, opts.camera.pitch || 0));
         const px = opts.camera.x;
-        const py = opts.camera.y || 1.7;
+        const py = opts.camera.y || 1.61;
         const pz = opts.camera.z;
-        const indoors = (pz > 0.35 && Math.abs(px) < 4.2) ||
-          (px > 4.3 && px < 10 && pz > 0.1 && pz < 5.1);
-        const lx = -Math.sin(yaw);
-        const lz = -Math.cos(yaw);
-        const back = fitBack(px, pz, lx, lz, indoors ? 1.15 : 5.4);
-        const dist = back * Math.max(0.35, Math.cos(pitch));
-        camera.position.set(px - lx * dist, py - Math.sin(pitch) * back * 0.72, pz - lz * dist);
-        camera.lookAt(px, py, pz);
+        camera.position.set(px, py, pz);
+        const reach = 8;
+        const cp = Math.cos(pitch);
+        camera.lookAt(
+          px - Math.sin(yaw) * reach * cp,
+          py + Math.sin(pitch) * reach,
+          pz - Math.cos(yaw) * reach * cp
+        );
       } else {
         chaseInit = false;
         const key = mode === "drive" ? (opts.driveDir < 0 ? "driveDown" : "driveUp") : mode;
@@ -1554,7 +1537,7 @@
       for (let i = 0; i < pos.count; i++) {
         const lx = base[i * 2];
         const lz = base[i * 2 + 1];
-        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.08, lz);
+        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.16, lz);
       }
       pos.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
