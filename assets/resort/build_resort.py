@@ -408,37 +408,12 @@ def build_board_library():
         move_to(o, coll)
     return coll
 
-def build_board_rack():
-    # Отдельная общая станина сноубордов: 5 ячеек и табло остатка.
-    coll, root = new_coll("board_rack")
-    before = set(bpy.data.objects)
-    box("board_rack_base", (0, 0, 0.06), (2.2, 0.6, 0.12), woodDark, root)
-    box("board_rack_bar", (0, 0, 1.15), (2.1, 0.06, 0.06), woodLight, root)
-    for i in range(6):
-        box("board_rack_divider", (-1.0 + i * 0.4, 0, 0.82), (0.045, 0.5, 1.55), woodDark, root, 0.008)
-    source = bpy.data.collections["snowboard"]
-    source_objects = [o for o in source.all_objects if o.type == 'MESH']
-    for i in range(5):
-        item = bpy.data.objects.new("board_cell_item", None)
-        link_scene(item)
-        item.parent = root
-        item.location = (-0.8 + i * 0.4, 0, 0.88)
-        item.rotation_euler = (math.pi / 2 - 0.12, 0, 0)
-        for src in source_objects:
-            dup = src.copy()
-            dup.data = src.data
-            link_scene(dup)
-            dup.name = "board_cell_%d_%s" % (i + 1, src.name)
-            dup.parent = item
-            dup.location = src.location.copy()
-            dup.rotation_euler = src.rotation_euler.copy()
-            dup.scale = src.scale.copy()
-    box("board_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.38), woodDark, root, 0.025)
-    bpy.ops.object.text_add(location=(0, 0.075, 1.81))
+def add_stock_text(root, name, body, location, size):
+    bpy.ops.object.text_add(location=location)
     txt = bpy.context.object
-    txt.name = "board_stock_text"
-    txt.data.body = "СНОУБОРДОВ: 5"
-    txt.data.size = 0.14
+    txt.name = name
+    txt.data.body = body
+    txt.data.size = size
     txt.data.align_x = 'CENTER'
     txt.data.extrude = 0.004
     txt.rotation_euler = (math.pi / 2, 0, math.pi)
@@ -448,6 +423,41 @@ def build_board_rack():
     except Exception:
         pass
     txt.parent = root
+    return txt
+
+def build_board_rack():
+    # Пять типов сноубордов: собственный цвет и счётчик в каждой ячейке.
+    coll, root = new_coll("board_rack")
+    before = set(bpy.data.objects)
+    box("board_rack_base", (0, 0, 0.06), (2.2, 0.6, 0.12), woodDark, root)
+    box("board_rack_bar", (0, 0, 1.15), (2.1, 0.06, 0.06), woodLight, root)
+    for i in range(6):
+        box("board_rack_divider", (-1.0 + i * 0.4, 0, 0.82), (0.045, 0.5, 1.55), woodDark, root, 0.008)
+    source = bpy.data.collections["snowboard"]
+    source_objects = [o for o in source.all_objects if o.type == 'MESH']
+    for i, (cname, cmat) in enumerate(skiColors.items()):
+        item = bpy.data.objects.new("board_cell_item_%s" % cname, None)
+        link_scene(item)
+        item.parent = root
+        item.location = (-0.8 + i * 0.4, 0, 0.88)
+        item.rotation_euler = (math.pi / 2 - 0.12, 0, 0)
+        for src in source_objects:
+            dup = src.copy()
+            # У основы собственный mesh, иначе смена материала окрасит все доски.
+            dup.data = src.data.copy() if src.name == "board_base" else src.data
+            link_scene(dup)
+            dup.name = "board_cell_%d_%s" % (i + 1, src.name)
+            dup.parent = item
+            dup.location = src.location.copy()
+            dup.rotation_euler = src.rotation_euler.copy()
+            dup.scale = src.scale.copy()
+            if src.name == "board_base":
+                dup.data.materials.clear()
+                dup.data.materials.append(cmat)
+    box("board_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.5), woodDark, root, 0.025)
+    add_stock_text(root, "board_stock_title", "СНОУБОРДЫ", (0, 0.075, 1.98), 0.13)
+    for i in range(5):
+        add_stock_text(root, "board_stock_%d" % (i + 1), "1", (-0.8 + i * 0.4, 0.075, 1.75), 0.11)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     # Внутри проката: правая половина задней стены (мировые координаты).
@@ -455,7 +465,7 @@ def build_board_rack():
     return coll
 
 def build_rack():
-    # Общая станина: 5 ячеек, пары не привязаны к персональным слотам.
+    # Общая станина: 5 типов, у каждого свой демонстрационный счётчик.
     coll, root = new_coll("rack")
     before = set(bpy.data.objects)
     box("rack_base", (0, 0, 0.06), (2.2, 0.55, 0.12), woodDark, root)
@@ -473,22 +483,11 @@ def build_rack():
                 if o.parent is None and o != sk:
                     o.parent = sk
                     o.location = (0, -0.1, 0.035)
-    # Табло — только внешний вид; реальное число подставляет механика.
-    box("rack_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.38), woodDark, root, 0.025)
-    bpy.ops.object.text_add(location=(0, 0.075, 1.81))
-    txt = bpy.context.object
-    txt.name = "rack_stock_text"
-    txt.data.body = "В НАЛИЧИИ: 5 ПАР"
-    txt.data.size = 0.13
-    txt.data.align_x = 'CENTER'
-    txt.data.extrude = 0.004
-    txt.rotation_euler = (math.pi / 2, 0, math.pi)
-    txt.data.materials.append(lampWarm)
-    try:
-        txt.data.font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
-    except Exception:
-        pass
-    txt.parent = root
+    # Табло — только внешний вид; реальные числа подставляет механика.
+    box("rack_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.5), woodDark, root, 0.025)
+    add_stock_text(root, "rack_stock_title", "ЛЫЖИ", (0, 0.075, 1.98), 0.13)
+    for i in range(5):
+        add_stock_text(root, "rack_stock_%d" % (i + 1), "1 ПАРА", (-0.8 + i * 0.4, 0.075, 1.75), 0.075)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     # Внутри проката: левая половина задней стены (мировые координаты).
