@@ -51,9 +51,7 @@
   const TABLE = { x: -1.55, z: 2.35 };
   const COMPUTER = { x: -2.15, z: 5.45 };
   const LIFT_POS = { x: 1.6, z: -7 };
-  function playSlope() {
-    return R.slopeRect(state);
-  }
+  const SLOPE_RECT = { x0: -15, x1: 15, z0: -48, z1: -4 };
   function spawnCam() {
     if (state.intro && !state.intro.done) {
       return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
@@ -190,11 +188,8 @@
     return false;
   }
   function inDrive(x, z) {
-    const s = playSlope();
-    if (x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1) return true;
-    const x0 = Math.min(s.x0, PARK.x - 1.1);
-    const x1 = Math.max(s.x1, PARK.x + 1.1);
-    if (x >= x0 && x <= x1 && z <= PARK.z + 0.35 && z >= s.z1) return true;
+    if (x >= SLOPE_RECT.x0 && x <= SLOPE_RECT.x1 && z >= SLOPE_RECT.z0 && z <= SLOPE_RECT.z1) return true;
+    if (Math.abs(x) <= 16 && z <= -0.5 && z >= SLOPE_RECT.z1) return true;
     return false;
   }
   function resetPass() {
@@ -219,17 +214,16 @@
     if (!strips.length) return 0;
     const cols = 60;
     const rows = 44;
-    const slope = playSlope();
-    const dx = (slope.x1 - slope.x0) / cols;
-    const dz = (slope.z1 - slope.z0) / rows;
+    const dx = (SLOPE_RECT.x1 - SLOPE_RECT.x0) / cols;
+    const dz = (SLOPE_RECT.z1 - SLOPE_RECT.z0) / rows;
     const cells = new Uint8Array(cols * rows);
     let n = 0;
     for (let s = 0; s < strips.length; s++) {
       const strip = strips[s];
-      const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - slope.x0) / dx));
-      const c1 = Math.min(cols - 1, Math.floor((strip.x + strip.w / 2 - slope.x0) / dx));
-      const r0 = Math.max(0, Math.floor((strip.z - strip.l / 2 - slope.z0) / dz));
-      const r1 = Math.min(rows - 1, Math.floor((strip.z + strip.l / 2 - slope.z0) / dz));
+      const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - SLOPE_RECT.x0) / dx));
+      const c1 = Math.min(cols - 1, Math.floor((strip.x + strip.w / 2 - SLOPE_RECT.x0) / dx));
+      const r0 = Math.max(0, Math.floor((strip.z - strip.l / 2 - SLOPE_RECT.z0) / dz));
+      const r1 = Math.min(rows - 1, Math.floor((strip.z + strip.l / 2 - SLOPE_RECT.z0) / dz));
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const i = r * cols + c;
@@ -304,7 +298,6 @@
       if (!atLift()) { say("Выйдите к подъёмнику"); persist(); return; }
       events = R.repairOrStart(state);
     } else if (name === "autostart") events = R.buyAutostart(state);
-    else if (name === "slope") events = R.buySlope(state);
     take(events);
     maybeFinishIntro();
     persist();
@@ -330,14 +323,13 @@
     }
     driving = true;
     bladeDown = false;
-    const slope = playSlope();
-    drivePose.x = Math.max(slope.x0 + 0.35, Math.min(slope.x1 - 0.35, PARK.x));
-    drivePose.z = slope.z1 - 0.45;
+    drivePose.x = Math.max(SLOPE_RECT.x0 + 1, Math.min(SLOPE_RECT.x1 - 1, PARK.x));
+    drivePose.z = SLOPE_RECT.z1 - 0.3;
     drivePose.yaw = 0;
     if (introOn()) {
       state.intro.seated = true;
       state.intro.left = true;
-      state.intro.msg = "Короткая полоса перед машиной. Ковш F. Со сдвигом вбок: два раза вверх и два вниз — и 99%.";
+      state.intro.msg = "Вы за машиной. Опустите ковш (F) и закройте серый склон белыми полосами. На 99% можно открывать магазин.";
     }
   }
 
@@ -380,7 +372,7 @@
   function startBrief() {
     if (!introOn()) return;
     state.intro.started = true;
-    state.intro.msg = "Вы у снегохода. Короткая полоса перед ним: два раза вверх и два вниз с ковшом. На 99% в кассе 1000 ★.";
+    state.intro.msg = "Вы у снегохода, не в магазине. Сядьте и прокатайте склон. На 99% в кассе будет 1000 ★.";
     briefSig = "";
     persist();
   }
@@ -562,13 +554,6 @@
         "Автозапуск",
         v.liftAutostart ? "По утрам подъёмник включается сам." : "Иначе каждое утро он стоит, пока не выйдете к нему.",
         v.liftAutostart ? "" : btn("autostart", "", "Купить · " + stars(v.autostartCost), !v.liftRepaired || state.cash < v.autostartCost)
-      );
-      html += row(
-        "Склон",
-        v.slopeCost
-          ? "Сейчас " + v.slopeSize + ". Покупка удлиняет полосу, где едет ратрак и катают гости. Картинка гор не меняется."
-          : "Полоса уже на всю площадку перед горой.",
-        v.slopeCost ? btn("slope", "", "Расширить · " + stars(v.slopeCost), introOn() || state.cash < v.slopeCost) : ""
       );
       if (v.nextResort) {
         const ready = R.canPrestige(state);
@@ -982,8 +967,7 @@
         else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
         else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
         const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
-        const slope = playSlope();
-        const onRun = drivePose.x >= slope.x0 && drivePose.x <= slope.x1 && drivePose.z >= slope.z0 && drivePose.z <= slope.z1;
+        const onRun = drivePose.x >= SLOPE_RECT.x0 && drivePose.x <= SLOPE_RECT.x1 && drivePose.z >= SLOPE_RECT.z0 && drivePose.z <= SLOPE_RECT.z1;
         if (bladeDown && onRun && moved > 0.04) stampStrip(moved);
       } else {
         let fwd = 0;
