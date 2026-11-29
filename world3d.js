@@ -133,6 +133,17 @@
     bulb(-1.4, 2.45, 3.2);
     bulb(1.8, 2.4, 2.2);
 
+    // Declared before skiRack/boardStand. Those run during setup and call
+    // makeSki/makeBoard, which are hoisted, but this const is not.
+    const SKI_SKINS = {
+      ski1: { length: 1.2, width: 0.09, stripe: true, edges: false, rough: 0.42 },
+      ski2: { length: 1.38, width: 0.075, stripe: true, edges: true, rough: 0.32 },
+      ski3: { length: 1.52, width: 0.062, stripe: false, edges: true, rough: 0.22 },
+      board1: { length: 0.95, width: 0.24, stripe: false, edges: false, rough: 0.45, board: true },
+      board2: { length: 1.05, width: 0.26, stripe: true, edges: false, rough: 0.35, board: true },
+      board3: { length: 1.12, width: 0.27, stripe: false, edges: true, rough: 0.25, board: true },
+    };
+
     skiRack(-3.15, 1.15, 2.4);
     boardStand(3.15, 4.55);
     helmetShelves(3.2, 2.15);
@@ -503,15 +514,6 @@
 
     // One ski mesh family, three skins by tier. Color is a material
     // parameter so mechanics can recolor any issued pair (see SYNC.md).
-    const SKI_SKINS = {
-      ski1: { length: 1.2, width: 0.09, stripe: true, edges: false, rough: 0.42 },  // учебные: широкие, яркие
-      ski2: { length: 1.38, width: 0.075, stripe: true, edges: true, rough: 0.32 }, // трассовые
-      ski3: { length: 1.52, width: 0.062, stripe: false, edges: true, rough: 0.22 }, // спортивные: узкие, гоночные
-      board1: { length: 0.95, width: 0.24, stripe: false, edges: false, rough: 0.45, board: true }, // доска-учебная
-      board2: { length: 1.05, width: 0.26, stripe: true, edges: false, rough: 0.35, board: true },  // доска-трасса
-      board3: { length: 1.12, width: 0.27, stripe: false, edges: true, rough: 0.25, board: true },  // доска-спорт
-    };
-
     function makeSki(skinId, colorHex) {
       const skin = SKI_SKINS[skinId] || SKI_SKINS.ski1;
       const g = new THREE.Group();
