@@ -286,3 +286,46 @@ git add package.json dev-server.mjs SYNC.md world3d.js tests/visual_cycle_test.j
 git commit -m "стыковка: проверка погоды, гор и пунктирной цели"
 git push
 ```
+
+
+### Task 5: Distinct guests, riding stances, and visible help
+
+**Files:**
+- Modify: `world3d.js:488-566,1733-1743`
+- Modify: `tests/visual_cycle_test.js`
+
+**Interfaces:**
+- Produces: pure `riderBodyYaw(id): number` — `Math.PI / 2` for `board*`, zero otherwise.
+- Consumes: existing `opts.rentals` and `opts.injuries`; produces no mechanics changes.
+
+- [ ] **Step 1: Add a failing stance test**
+
+```javascript
+const { riderBodyYaw } = require('../world3d.js');
+assert.equal(riderBodyYaw('board2'), Math.PI / 2);
+assert.equal(riderBodyYaw('ski2'), 0);
+```
+
+Run `node --test tests/visual_cycle_test.js`; expect failure until the helper is exported.
+
+- [ ] **Step 2: Add the pure stance helper**
+
+```javascript
+function riderBodyYaw(id) {
+  return /^board/.test(id || '') ? Math.PI / 2 : 0;
+}
+```
+
+Include it in the conditional Node exports and use it for a separate body subgroup so the board itself keeps the travel yaw.
+
+- [ ] **Step 3: Vary guests and correct lift/down poses**
+
+In `makeRider`, create `body` and `gear` subgroups. Clone suit/helmet materials before recoloring; choose from fixed burgundy, teal, mustard, blue, and violet palettes using the stable rider seed. Apply a 0.94..1.05 body scale. Show `tow` only for `phase === 'up'`, apply `riderBodyYaw(id)` to the body, keep equipment aligned to travel, and retain the mild downhill lean.
+
+- [ ] **Step 4: Replace the injured box with a cached fallen guest**
+
+Cache injured figures by `inj.id`; clone the character template when available, rotate the body onto its side, preserve `userData.kind = 'injured'` and `id`, and add a high-contrast exclamation marker plus a pulsing ring driven by `clock.t`. Keep the existing `inj.x` mapping and click contract.
+
+- [ ] **Step 5: Verify and commit**
+
+Run `node --test tests/visual_cycle_test.js && node --check world3d.js`; inspect ski/board/down/up/injured states in the live preview. Commit only `world3d.js`, its tests, and updated plan/spec documentation.

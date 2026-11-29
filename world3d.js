@@ -2,6 +2,22 @@
 (function () {
   "use strict";
 
+  function clamp01(value) {
+    return Math.max(0, Math.min(1, value));
+  }
+  function sleepNight(sleepT) {
+    if (typeof sleepT !== "number") return 0;
+    const t = clamp01(sleepT);
+    return t === 0 || t === 1 ? 0 : Math.sin(Math.PI * t);
+  }
+  function snowfallIntensity(timeSeconds) {
+    const phase = ((timeSeconds % 96) + 96) % 96;
+    if (phase >= 28) return 0;
+    if (phase < 4) return phase / 4;
+    if (phase > 24) return (28 - phase) / 4;
+    return 1;
+  }
+
   function create(canvas) {
     const THREE = window.THREE;
     if (!THREE || !canvas) return null;
@@ -1086,6 +1102,10 @@
       pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
+      const fallen = raycaster.intersectObjects(injuredRoot.children, true);
+      if (fallen.length && fallen[0].object.userData) {
+        return { kind: fallen[0].object.userData.kind, id: fallen[0].object.userData.id };
+      }
       const hits = raycaster.intersectObjects(scene.children, true);
       for (let i = 0; i < hits.length; i++) {
         let o = hits[i].object;
@@ -1733,9 +1753,9 @@
     function syncInjured(list) {
       while (injuredRoot.children.length) injuredRoot.remove(injuredRoot.children[0]);
       list.forEach(function (inj) {
-        const fig = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.18, 0.35), mat(0xc4374a));
+        const fig = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.9, 0.4), mat(0xc4374a));
         const x = -2 + (inj.x || 0.5) * 4;
-        fig.position.set(x, 0.12, -3.2);
+        fig.position.set(x, 1.05, -0.2);
         fig.userData.kind = "injured";
         fig.userData.id = inj.id;
         injuredRoot.add(fig);
@@ -1855,5 +1875,8 @@
     return { frame: frame, pick: pick, resize: resize };
   }
 
-  window.ShopWorld = { create: create };
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { sleepNight: sleepNight, snowfallIntensity: snowfallIntensity };
+  }
+  if (typeof window !== "undefined") window.ShopWorld = { create: create };
 })();
