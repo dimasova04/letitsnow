@@ -43,6 +43,7 @@
     briefActions: document.getElementById("brief-actions"),
     mark: document.getElementById("intro-mark"),
     computerPrompt: document.getElementById("computer-prompt"),
+    liftPrompt: document.getElementById("lift-prompt"),
   };
 
   let state = loadState();
@@ -51,7 +52,7 @@
   const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
   const TABLE = { x: -1.55, z: 2.35 };
   const COMPUTER = { x: 5.75, z: 3.15 };
-  const LIFT_POS = { x: 18, z: -42 };
+  const LIFT_POS = { x: 18, z: -40 };
   // The hill stays wide. The yellow guide is only the snow to groom now.
   const SLOPE_RECT = { x0: -14, x1: 22, z0: -118, z1: -44 };
   const GUIDE = { x0: 14.4, x1: 17.4, z0: -118, z1: -44 };
@@ -513,6 +514,15 @@
     }
     if (els.computerPrompt) {
       els.computerPrompt.hidden = promptsHidden || tabletOpen || driving || !atComputer();
+    }
+    if (els.liftPrompt) {
+      const showLift = !promptsHidden && !driving && atLift() && !state.liftRunning;
+      els.liftPrompt.hidden = !showLift;
+      if (showLift) {
+        els.liftPrompt.textContent = state.liftRepaired
+          ? "Нажмите E, чтобы запустить подъёмник. H — скрыть."
+          : "Нажмите E, чтобы починить и запустить подъёмник · 100 ★. H — скрыть.";
+      }
     }
     if (els.bannerBox) els.bannerBox.hidden = true;
     if (!promptsHidden && state.phase === "groom" && !introOn()) {
@@ -1288,7 +1298,7 @@
       }
       else if (atTable() && (state.boxes || []).length) act("unpack");
       else if (atCounter() && state.queue[0]) act("serve");
-      else if (atLift()) { spot = spot === "lift" ? null : "lift"; hudSig = ""; paintSpot(); }
+      else if (atLift()) act("lift-start");
     }
   });
 

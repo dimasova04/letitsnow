@@ -725,9 +725,41 @@
       scene.add(model);
       glowModel = model;
     });
+    const lineChairs = [];
+    const CABLE_YZ = [
+      { z: -4, y: 5.7 }, { z: -13.5, y: 6.7 }, { z: -23, y: 8.11 },
+      { z: -32.5, y: 9.46 }, { z: -42, y: 11.7 }, { z: -51.5, y: 14.18 },
+      { z: -61, y: 16.06 }, { z: -70.5, y: 18.05 }, { z: -80, y: 19.57 },
+    ];
+    function cableY(z) {
+      const a0 = CABLE_YZ[0];
+      const a1 = CABLE_YZ[CABLE_YZ.length - 1];
+      if (z >= a0.z) return a0.y;
+      if (z <= a1.z) return a1.y;
+      for (let i = 0; i < CABLE_YZ.length - 1; i++) {
+        const a = CABLE_YZ[i];
+        const b = CABLE_YZ[i + 1];
+        if (z <= a.z && z >= b.z) {
+          const t = (a.z - z) / (a.z - b.z);
+          return a.y + (b.y - a.y) * t;
+        }
+      }
+      return a1.y;
+    }
+    let liftTravel = 0;
     loadResort("lift_line.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
+      model.traverse(function (o) {
+        if (!o.name || o.name.indexOf("chair_") !== 0) return;
+        lineChairs.push({
+          obj: o,
+          x: o.position.x,
+          y: o.position.y,
+          z: o.position.z,
+          yOff: o.position.y - cableY(o.position.z),
+        });
+      });
       scene.add(model);
     });
     loadResort("shop.glb", function (model) {
@@ -1002,9 +1034,22 @@
         sk.position.set(sx, snowY(sx, sz), sz);
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
-      // Стартовый подъёмник — одноместная шайба: диски едут по канату, только
-      // когда механика шлёт opts.liftRunning; иначе стоит (SYNC.md «Обучение»).
+      // Канатка на горе: кресла и подвесы lift_line едут, только когда
+      // механика шлёт opts.liftRunning. Новое утро останавливает их.
       const liftOn = opts.liftRunning === true;
+      if (liftOn) liftTravel += 6 * 0.016;
+      else liftTravel = 0;
+      const span = 76;
+      for (let ci = 0; ci < lineChairs.length; ci++) {
+        const c = lineChairs[ci];
+        if (!liftOn) {
+          c.obj.position.set(c.x, c.y, c.z);
+          continue;
+        }
+        let z = c.z - liftTravel;
+        while (z < -80) z += span;
+        c.obj.position.set(c.x, cableY(z) + c.yOff, z);
+      }
       for (let li = 0; li < liftPlatters.length; li++) {
         const pl = liftPlatters[li];
         if (liftOn) {

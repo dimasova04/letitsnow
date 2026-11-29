@@ -176,6 +176,22 @@ canvas {
   pointer-events: none;
 }
 #computer-prompt[hidden] { display: none !important; }
+#lift-prompt {
+  position: absolute;
+  z-index: 5;
+  left: 12px;
+  bottom: 78px;
+  width: min(320px, calc(100vw - 24px));
+  margin: 0;
+  padding: 6px 8px;
+  color: #fff6ea;
+  background: rgba(20, 16, 18, 0.82);
+  border: 1px solid #6a5144;
+  border-radius: 6px;
+  font-size: 12px;
+  pointer-events: none;
+}
+#lift-prompt[hidden] { display: none !important; }
 .resort-map { display: grid; gap: 4px; margin-bottom: 8px; }
 .map-slope {
   position: relative;
