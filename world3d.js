@@ -65,6 +65,13 @@
   function liftTowVisible(phase, z) {
     return phase === "up" && z <= -52 && z >= -110;
   }
+  function stockCounts(values) {
+    if (!Array.isArray(values) || values.length < 5) return null;
+    return values.slice(0, 5).map(function (value) {
+      const n = Number(value);
+      return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+    });
+  }
 
   function create(canvas) {
     const THREE = window.THREE;
@@ -202,7 +209,9 @@
     scene.add(fallbackGround, fallbackShop, fallbackPeaks, fallbackPines, fallbackRacks, fallbackPorch, fallbackTable);
     let meshParent = fallbackGround;
 
-    const slopePad = addBox(0, -0.05, -18, 80, 0.1, 70, slopeMat, false);
+    // Yard snow only. The hill itself is terrain.glb; this pad stops at the
+    // terrain's near edge (world z ≈ −14) so it cannot lie over the slope.
+    const slopePad = addBox(0, -0.02, 4, 56, 0.08, 36, slopeMat, false);
     meshParent = fallbackShop;
     addBox(0, 0.02, 3.1, 7.2, 0.06, 6.2, floorMat, true);
 
@@ -831,8 +840,19 @@
     }
 
     // Kimi's exported resort. Placement only: materials and meshes stay hers.
-    // The flat pad remains the play slope. Terrain sits just under it and
-    // rises past the far edge, which is where the mountains become visible.
+    // The slope the snowmobile drives is terrain.glb. No second snow sheet.
+    let terrainModel = null;
+    const groundRay = new THREE.Raycaster();
+    const groundDown = new THREE.Vector3(0, -1, 0);
+    function onTerrain(x, z, fallback) {
+      if (!terrainModel) return fallback;
+      groundRay.set(new THREE.Vector3(x, 40, z), groundDown);
+      const hits = groundRay.intersectObject(terrainModel, true);
+      if (!hits.length) return fallback;
+      let y = hits[0].point.y;
+      for (let i = 1; i < hits.length; i++) if (hits[i].point.y > y) y = hits[i].point.y;
+      return y;
+    }
     const shaibaDisks = [];
     const shaibaWheels = [];
     let shaibaLineModel = null;
@@ -863,6 +883,7 @@
     loadResort("terrain.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
+      terrainModel = model;
       scene.add(model);
       // Same prepared hill, set beside the run. The piste copy stays.
       // Left spans x −56…−28, right spans x 32…60: outside the yard,
@@ -935,8 +956,10 @@
     });
     loadResort("slope_groomed_full.glb", function (model) {
       if (!model) return;
+      // A second snow ribbon, about 5 cm above the piste. It stays off:
+      // the slope the player drives is terrain.glb, and the white groom
+      // is opts.strips. Her file is not rewritten.
       model.position.copy(hillShift);
-      model.position.y += 0.04;
       model.visible = false;
       scene.add(model);
       groomFullModel = model;
@@ -1159,25 +1182,64 @@
       next.geometry.dispose();
       closedLabel = t;
     }
+    function makeStockCounter() {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 128;
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.32, 0.18),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+      );
+      let current = "";
+      mesh.userData.setText = function (value) {
+        const text = String(value);
+        if (text === current) return;
+        current = text;
+        const g = c.getContext("2d");
+        g.clearRect(0, 0, c.width, c.height);
+        g.fillStyle = "#fff4d6";
+        g.font = "700 84px Arial, sans-serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(text, 128, 68);
+        tex.needsUpdate = true;
+      };
+      mesh.userData.setText("—");
+      mesh.renderOrder = 2;
+      return mesh;
+    }
     function mountRackSigns(model, title) {
       let bakedFront = false;
       model.traverse(function (o) {
         if (o.userData && o.userData.labels_front) bakedFront = true;
-      });
-      if (bakedFront) return;
-      // Фолбэк для прежних GLB: раньше запечённые надписи были на обратной грани.
-      model.traverse(function (o) {
         const n = o.name || "";
-        if (/stock_(title|[1-5])$/.test(n)) o.visible = false;
+        if (/stock_[1-5]$/.test(n) || (!bakedFront && /stock_title$/.test(n))) o.visible = false;
       });
-      const head = labelPlane(title, 1.7, 0.2);
-      head.position.set(0, 2.02, 0.075);
-      model.add(head);
-      for (let i = 0; i < 5; i++) {
-        const cell = labelPlane(String(i + 1), 0.3, 0.16, "#fff8ea", "#2a211c");
-        cell.position.set(-0.8 + i * 0.4, 1.76, 0.075);
-        model.add(cell);
+      // В старом GLB нет лицевого заголовка; в новом используется надпись модели.
+      if (!bakedFront) {
+        const head = labelPlane(title, 1.7, 0.2);
+        head.position.set(0, 2.02, 0.075);
+        model.add(head);
       }
+      model.userData.stockLabels = [];
+      for (let i = 0; i < 5; i++) {
+        const cell = makeStockCounter();
+        cell.position.set(-0.8 + i * 0.4, 1.76, 0.081);
+        model.add(cell);
+        model.userData.stockLabels.push(cell);
+      }
+    }
+    function updateRackStock(model, values) {
+      if (!model || !model.userData.stockLabels) return null;
+      const counts = stockCounts(values);
+      model.userData.hasStockCounts = !!counts;
+      model.userData.stockLabels.forEach(function (cell, i) {
+        cell.userData.setText(counts ? counts[i] : String(i + 1));
+      });
+      return counts;
     }
     loadResort("rack_five_colors.glb", function (model) {
       if (!model) return;
@@ -1202,30 +1264,34 @@
     });
     loadResort("order_table.glb", function (model) {
       if (!model) return;
+      const wood = new THREE.MeshStandardMaterial({
+        color: 0x6b3a22,
+        roughness: 0.72,
+        metalness: 0,
+        side: THREE.DoubleSide,
+        transparent: false,
+        opacity: 1,
+        depthWrite: true,
+        depthTest: true,
+      });
       model.traverse(function (o) {
         if (!o.isMesh) return;
         const src = Array.isArray(o.material) ? o.material[0] : o.material;
-        const color = src && src.color ? src.color.clone() : new THREE.Color(0x6b4228);
-        o.material = new THREE.MeshStandardMaterial({
-          color: color,
-          roughness: 0.72,
-          metalness: 0,
-          side: THREE.FrontSide,
-          transparent: false,
-          opacity: 1,
-          depthWrite: true,
-          depthTest: true,
-        });
-        o.material.alphaMap = null;
+        const color = src && src.color ? src.color.clone() : wood.color.clone();
+        o.material = wood.clone();
+        o.material.color.copy(color);
         o.castShadow = true;
         o.receiveShadow = true;
+        // The exported top faces the wrong way, so from above the hall
+        // it reads as a hole. A solid lid replaces that one face.
         if ((o.name || "").indexOf("order_table_top") === 0) o.visible = false;
       });
       const slab = new THREE.Mesh(
-        new THREE.BoxGeometry(1.05, 0.1, 0.65),
-        new THREE.MeshStandardMaterial({ color: 0x8b5a32, roughness: 0.68, metalness: 0 })
+        new THREE.BoxGeometry(1.14, 0.18, 0.76),
+        wood.clone()
       );
-      slab.position.y = 0.77;
+      slab.material.color.set(0x8b5a32);
+      slab.position.y = 0.8;
       slab.castShadow = true;
       slab.receiveShadow = true;
       model.add(slab);
@@ -1397,7 +1463,7 @@
       // на своём месте в гараже (пока механика не шлёт garageBays — у магазина).
       if (drive) {
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
-        const gy = typeof drive.y === "number" ? drive.y : 0;
+        const gy = onTerrain(drive.x, drive.z, typeof drive.y === "number" ? drive.y : 0);
         machineAnchor.position.set(drive.x, gy, drive.z);
         machineAnchor.rotation.y = yaw - Math.PI / 2; // нос на (-sin yaw, 0, -cos yaw)
         driver.visible = true;
@@ -1406,7 +1472,7 @@
         machineAnchor.rotation.y = Math.PI; // носом к фасаду гаража
       } else if (opts.machineAt && typeof opts.machineAt.x === "number") {
         const yaw = typeof opts.machineAt.yaw === "number" ? opts.machineAt.yaw : 0;
-        const gy = typeof opts.machineAt.y === "number" ? opts.machineAt.y : 0;
+        const gy = onTerrain(opts.machineAt.x, opts.machineAt.z, typeof opts.machineAt.y === "number" ? opts.machineAt.y : 0);
         machineAnchor.position.set(opts.machineAt.x, gy, opts.machineAt.z);
         machineAnchor.rotation.y = yaw - Math.PI / 2;
       } else {
@@ -1417,6 +1483,8 @@
       swingHallDoors(!!opts.doorsOpen);
       showRackGear(skiRackModel, opts.rackStock);
       showRackGear(boardRackModel, opts.boardRackStock);
+      const rackCounts = updateRackStock(skiRackModel, opts.rackStockByType);
+      const boardCounts = updateRackStock(boardRackModel, opts.boardRackStockByType);
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
       const bladeTarget = drive && drive.bladeDown ? 1 : 0;
       bladeT += (bladeTarget - bladeT) * 0.1;
@@ -1520,8 +1588,7 @@
         if (liftOn) for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
       }
       if (typeof opts.groomPct === "number" && opts.groomPct >= 99) slopeReady = true;
-      const hillWhite = (opts.phase === "open" || slopeReady) && !opts.drive;
-      if (groomFullModel) groomFullModel.visible = hillWhite;
+      if (groomFullModel) groomFullModel.visible = false;
       if (groomStripModel) groomStripModel.visible = false;
       if (glowModel) glowModel.visible = slopeReady && !opts.drive;
       renderer.render(scene, camera);
@@ -2339,6 +2406,7 @@
       serpentineX: serpentineX,
       liftGuestX: liftGuestX,
       liftTowVisible: liftTowVisible,
+      stockCounts: stockCounts,
     };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };

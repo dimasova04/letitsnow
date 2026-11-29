@@ -15,7 +15,7 @@ for prefix, root_name, title in (("rack", "rack_root", "ЛЫЖИ"), ("board", "b
     assert normal.y < -0.999, f"{title_obj.name}: text does not face GLB +Z"
     for i in range(1, 6):
         obj = bpy.data.objects[f"{prefix}_stock_{i}"]
-        assert obj.type == "FONT" and obj.data.body == str(i), f"{obj.name}: expected cell number {i}"
+        assert obj.type == "FONT" and obj.data.body == "0", f"{obj.name}: expected neutral stock template 0"
         assert math.isclose(obj.location.x, -0.8 + (i - 1) * 0.4, abs_tol=0.0001)
         assert math.isclose(obj.location.y, -0.075, abs_tol=0.0001)
         assert math.isclose(obj.data.size, 0.18, abs_tol=0.0001)

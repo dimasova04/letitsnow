@@ -498,7 +498,7 @@ def build_board_rack():
     box("board_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.5), woodDark, root, 0.025)
     add_stock_text(root, "board_stock_title", "СНОУБОРДЫ", (0, -0.075, 1.98), 0.17)
     for i in range(5):
-        add_stock_text(root, "board_stock_%d" % (i + 1), str(i + 1), (-0.8 + i * 0.4, -0.075, 1.75), 0.18)
+        add_stock_text(root, "board_stock_%d" % (i + 1), "0", (-0.8 + i * 0.4, -0.075, 1.75), 0.18)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     # Внутри проката: правая половина задней стены (мировые координаты).
@@ -528,7 +528,7 @@ def build_rack():
     box("rack_stock_panel", (0, 0, 1.88), (2.25, 0.12, 0.5), woodDark, root, 0.025)
     add_stock_text(root, "rack_stock_title", "ЛЫЖИ", (0, -0.075, 1.98), 0.17)
     for i in range(5):
-        add_stock_text(root, "rack_stock_%d" % (i + 1), str(i + 1), (-0.8 + i * 0.4, -0.075, 1.75), 0.18)
+        add_stock_text(root, "rack_stock_%d" % (i + 1), "0", (-0.8 + i * 0.4, -0.075, 1.75), 0.18)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
     # Внутри проката: левая половина задней стены (мировые координаты).

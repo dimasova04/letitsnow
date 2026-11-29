@@ -9,6 +9,7 @@ const {
   serpentineX,
   liftGuestX,
   liftTowVisible,
+  stockCounts,
 } = require('../world3d.js');
 
 test('night appears only during the sleep transition', () => {
@@ -76,4 +77,11 @@ test('guests enter the left lift line and never circle back with carriers', () =
   assert.equal(liftTowVisible('up', -110), true);
   assert.equal(liftTowVisible('up', -112), false);
   assert.equal(liftTowVisible('down', -70), false);
+});
+
+test('rack counters show five actual stock values, never cell indices', () => {
+  assert.deepEqual(stockCounts([4, 0, 2, 1, 3]), [4, 0, 2, 1, 3]);
+  assert.deepEqual(stockCounts([2.9, -3, '5', 1, 0]), [2, 0, 5, 1, 0]);
+  assert.equal(stockCounts(undefined), null);
+  assert.equal(stockCounts([1, 2]), null);
 });
