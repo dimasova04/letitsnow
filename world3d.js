@@ -151,17 +151,56 @@
     for (let i = 0; i < 6; i++) chair(lift, 1.6, -8 - i * 3.1);
     scene.add(lift);
 
+    // Машины: 5 уровней прогрессии (SYNC.md). GLB-модели из
+    // assets/machines/machine_0..4.glb (нос на -Z, pivot на земле) грузятся
+    // асинхронно. Пока модель не приехала или loader недоступен — процедурный
+    // фолбэк. Старое булево opts.machine продолжает работать без machineLevel.
+    const machineAnchor = new THREE.Group();
+    machineAnchor.position.set(-5.4, 0, -1.1);
+    machineAnchor.rotation.y = 0.5;
+    scene.add(machineAnchor);
+
     const sled = snowmobile();
-    sled.position.set(-5.4, 0, -1.1);
-    sled.rotation.y = 0.5;
-    scene.add(sled);
+    machineAnchor.add(sled);
 
     // Современный ратрак: replaces the old sled after the machine upgrade.
     const groomer = groomerMachine();
-    groomer.position.set(-5.4, 0, -1.1);
-    groomer.rotation.y = 0.5;
     groomer.visible = false;
-    scene.add(groomer);
+    machineAnchor.add(groomer);
+
+    // Свежая «кордуанная» полоса раскатки на склоне: ширина — из opts.groomWidth
+    // (метры), иначе по уровню машины (SYNC.md).
+    const GROOM_WIDTH_BY_LEVEL = [1.4, 1.8, 2.2, 2.8, 3.4];
+    const corduroy = corduroyStrip();
+    corduroy.visible = false;
+    scene.add(corduroy);
+
+    const machineModels = [null, null, null, null, null];
+    let machineActiveLevel = -2; // -2: старый режим (поле machine), иначе 0..4
+    for (let lv = 0; lv < 5; lv++) {
+      (function (level) {
+        if (!THREE.GLTFLoader) return; // loader не подключён — только фолбэк
+        new THREE.GLTFLoader().load(
+          "assets/machines/machine_" + level + ".glb",
+          function (gltf) {
+            const m = gltf.scene;
+            // Нос GLB смотрит на -Z; поворачиваем как старый снегоход (нос на -X).
+            m.rotation.y = Math.PI / 2;
+            m.visible = false;
+            m.traverse(function (o) {
+              if (o.isMesh) {
+                o.castShadow = true;
+                o.userData.kind = "machine";
+              }
+            });
+            machineModels[level] = m;
+            machineAnchor.add(m);
+          },
+          undefined,
+          function () { machineModels[level] = null; }
+        );
+      })(lv);
+    }
 
     const shopHit = addBox(0, 1.6, -0.2, 7.6, 3.2, 0.2, mat(0x6b4032), false);
     shopHit.userData.kind = "shop";
@@ -274,9 +313,36 @@
         sign.material.map.colorSpace = THREE.SRGBColorSpace;
         sign.material.needsUpdate = true;
       }
-      // Old sled before the upgrade, modern groomer after.
-      sled.visible = !opts.machine;
-      groomer.visible = !!opts.machine;
+      // Машина: новое поле opts.machineLevel (0..4). Старое булево opts.machine
+      // — фолбэк, пока механика machineLevel не шлёт (см. SYNC.md).
+      const hasLevel = typeof opts.machineLevel === "number" &&
+        opts.machineLevel >= 0 && opts.machineLevel <= 4;
+      machineActiveLevel = hasLevel ? Math.round(opts.machineLevel) : -2;
+      sled.visible = !hasLevel && !opts.machine;
+      groomer.visible = !hasLevel && !!opts.machine;
+      if (hasLevel && !machineModels[machineActiveLevel]) {
+        // Модель ещё не загрузилась: процедурный фолбэк соответствующего вида.
+        if (machineActiveLevel === 0) sled.visible = true;
+        else groomer.visible = true;
+      }
+      for (let mi = 0; mi < 5; mi++) {
+        const mm = machineModels[mi];
+        if (mm) mm.visible = hasLevel && mi === machineActiveLevel;
+      }
+      // Полоса раскатки: ширина groomWidth в метрах, иначе по уровню машины.
+      let groomW = 0;
+      if (typeof opts.groomWidth === "number" && opts.groomWidth > 0) {
+        groomW = opts.groomWidth;
+      } else if (hasLevel) {
+        groomW = GROOM_WIDTH_BY_LEVEL[machineActiveLevel];
+      }
+      if (groomW > 0) {
+        corduroy.visible = true;
+        corduroy.scale.x = groomW;
+        corduroy.material.map.repeat.x = Math.max(1, Math.round(groomW / 0.25));
+      } else {
+        corduroy.visible = false;
+      }
       syncInjured(opts.injuries || []);
       const pos = flakes.geometry.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -639,6 +705,38 @@
         if (o.isMesh) o.userData.kind = "machine";
       });
       return g;
+    }
+
+    // Свежая раскатанная полоса (кордуруй) на склоне: плоскость 1×27 м,
+    // ширина задаётся через scale.x в момент кадра (см. frame и SYNC.md).
+    function corduroyStrip() {
+      const c = document.createElement("canvas");
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext("2d");
+      g.fillStyle = "#f2f7fc";
+      g.fillRect(0, 0, 64, 64);
+      g.fillStyle = "#d9e8f4";
+      for (let i = 0; i < 64; i += 8) g.fillRect(0, i, 64, 3);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 90);
+      tex.anisotropy = 4;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const geo = new THREE.PlaneGeometry(1, 27);
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.95,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }));
+      mesh.position.set(0, 0.035, -20.5);
+      mesh.receiveShadow = true;
+      return mesh;
     }
 
     function snowPoints() {
