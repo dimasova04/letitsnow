@@ -1,0 +1,699 @@
+# Let it Snow — локация «Снежный» (Петербург), целиком.
+# Запуск внутри Blender 5.3+: exec(compile(open(PATH).read(), PATH, "exec"))
+# Оси: склон растёт вдоль +Y (0 — подножие/магазин, 90 — вершина, +14 м).
+# Снег в коридоре склона серый до уборки; белая полоса — за ратраком.
+import bpy, math, os, random
+import mathutils
+
+OUT = "/Users/dimasova/Desktop/game let/letitsnow/assets/resort"
+os.makedirs(OUT, exist_ok=True)
+random.seed(7)
+
+# ---------- helpers ----------
+def bsdf_of(m):
+    return next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+
+def M(name, color, rough=0.6, metal=0.0, emit=0.0, alpha=1.0):
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = bsdf_of(m)
+    b.inputs["Base Color"].default_value = (*color, 1)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    if emit:
+        b.inputs["Emission Color"].default_value = (*color, 1)
+        b.inputs["Emission Strength"].default_value = emit
+    if alpha < 1.0:
+        b.inputs["Alpha"].default_value = alpha
+        try:
+            m.surface_render_method = 'DITHERED'
+        except Exception:
+            pass
+    return m
+
+def link_scene(o):
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+def box(name, loc, scale, mat, parent=None, bevel=0.02, rot=None):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
+    o = bpy.context.object
+    o.name = name
+    o.scale = scale
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if rot:
+        o.rotation_euler = rot
+    if bevel:
+        mod = o.modifiers.new("Bevel", "BEVEL")
+        mod.width = bevel
+        mod.segments = 2
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
+
+def cyl(name, loc, radius, depth, mat, parent=None, rot=None, verts=16):
+    bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=depth, vertices=verts, location=loc)
+    o = bpy.context.object
+    o.name = name
+    if rot:
+        o.rotation_euler = rot
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
+
+def sphere(name, loc, scale, mat, parent=None):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=1, location=loc)
+    o = bpy.context.object
+    o.name = name
+    o.scale = scale
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
+
+def cone(name, loc, r1, r2, depth, mat, parent=None, verts=12):
+    bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc)
+    o = bpy.context.object
+    o.name = name
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
+
+def mesh_obj(name, verts, faces, mat, parent=None):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    o = bpy.data.objects.new(name, me)
+    link_scene(o)
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
+
+def new_coll(name, x=0.0):
+    coll = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(coll)
+    root = bpy.data.objects.new(name + "_root", None)
+    coll.objects.link(root)
+    root.location.x = x
+    return coll, root
+
+def move_to(o, coll):
+    for c in list(o.users_collection):
+        c.objects.unlink(o)
+    coll.objects.link(o)
+
+# ---------- terrain ----------
+def slope_z(x, y):
+    t = max(0.0, min(1.0, y / 90.0))
+    base = 14.0 * t * t * (3 - 2 * t)
+    if abs(x) > 15:
+        bank = min(3.0, (abs(x) - 15) * 0.18)
+        base += bank * (0.6 + 0.4 * math.sin(y * 0.09 + x * 0.05))
+    if abs(x) < 14 and 0 < y < 90:
+        return base  # коридор гладкий, чтобы ходить
+    return base + 0.22 * math.sin(x * 0.6) * math.sin(y * 0.45)
+
+graySnow = M("M_Snow_Raw", (0.52, 0.54, 0.57), 0.95)   # серый до уборки
+whiteSnow = M("M_Snow_Groomed", (0.93, 0.96, 1.0), 0.85)
+forestSnow = M("M_Snow_Forest", (0.86, 0.9, 0.95), 0.9)
+
+def build_terrain():
+    nx, ny = 60, 80
+    verts = []
+    for j in range(ny + 1):
+        y = -25 + j * 140 / ny
+        for i in range(nx + 1):
+            x = -60 + i * 120 / nx
+            verts.append((x, y, slope_z(x, y)))
+    faces = []
+    for j in range(ny):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            faces.append((a, a + 1, a + nx + 2, a + nx + 1))
+    o = mesh_obj("terrain", verts, faces, graySnow)
+    o.data.materials.append(forestSnow)
+    # Полигонам коридора — серый, остальным — лесной белый
+    for p in o.data.polygons:
+        c = p.center
+        # p.center может быть нулевым до update; считаем из вершин
+        xs = [o.data.vertices[v].co for v in p.vertices]
+        cx = sum(v.x for v in xs) / len(xs)
+        cy = sum(v.y for v in xs) / len(xs)
+        if abs(cx) < 14 and 0 < cy < 88:
+            p.material_index = 0
+        else:
+            p.material_index = 1
+    for p in o.data.polygons:
+        p.use_smooth = True
+    return o
+
+# Белая выровненная полоса за ратраком (от y=46 до вершины)
+def build_strip(x=2.0, y0=46.0, y1=86.0, w=2.2):
+    verts = []
+    n = 40
+    for j in range(n + 1):
+        y = y0 + (y1 - y0) * j / n
+        for sx in (-1, 1):
+            xx = x + sx * w / 2
+            verts.append((xx, y, slope_z(xx, y) + 0.04))
+    faces = []
+    for j in range(n):
+        faces.append((j * 2, j * 2 + 1, j * 2 + 3, j * 2 + 2))
+    o = mesh_obj("groom_strip", verts, faces, whiteSnow)
+    # Кордуан: мелкий поперечный рельеф через bump
+    m = whiteSnow
+    nt = m.node_tree
+    b = bsdf_of(m)
+    wave = nt.nodes.new("ShaderNodeTexWave")
+    wave.wave_type = 'BANDS'
+    wave.bands_direction = 'Y'
+    wave.inputs["Scale"].default_value = 22.0
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.25
+    bump.inputs["Distance"].default_value = 0.03
+    nt.links.new(wave.outputs["Color"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    return o
+
+# Полностью белый коридор для финала (скрыт по умолчанию)
+def build_white_slope():
+    verts = []
+    n = 60
+    for j in range(n + 1):
+        y = 0 + 88.0 * j / n
+        for sx in (-1, 1):
+            xx = sx * 14.0
+            verts.append((xx, y, slope_z(xx, y) + 0.05))
+    faces = [(j * 2, j * 2 + 1, j * 2 + 3, j * 2 + 2) for j in range(n)]
+    o = mesh_obj("slope_groomed_full", verts, faces, whiteSnow)
+    o.hide_render = True
+    o.hide_viewport = True
+    return o
+
+# Свечение сверху вниз на вершине (скрыто по умолчанию)
+def build_glow():
+    glowMat = M("M_Glow", (0.65, 0.85, 1.0), 0.4, emit=3.0, alpha=0.16)
+    o = cyl("completion_glow", (0, 88, slope_z(0, 88) + 7), 2.2, 16, glowMat, verts=32)
+    o.hide_render = True
+    o.hide_viewport = True
+    return o
+
+# ---------- forest ----------
+bark = M("M_Bark", (0.2, 0.13, 0.09), 0.9)
+pineGreen = M("M_Pine", (0.08, 0.2, 0.14), 0.9)
+pineSnow = M("M_PineSnow", (0.88, 0.92, 0.97), 0.85)
+
+def pine_variant(coll, root, idx):
+    h = [5.5, 7.0, 4.4][idx]
+    cyl("trunk", (0, 0, h * 0.18), 0.12, h * 0.36, bark, root)
+    tiers = 4
+    for t in range(tiers):
+        f = t / tiers
+        z = h * (0.25 + 0.6 * f)
+        r = h * 0.22 * (1 - f * 0.72)
+        d = h * 0.34 * (1 - f * 0.5)
+        cone("needles", (0, 0, z), r, 0.02, d, pineGreen, root)
+        cone("snowcap", (0, 0, z + d * 0.28), r * 0.82, 0.01, d * 0.55, pineSnow, root)
+
+def build_forest():
+    variants = []
+    for i in range(3):
+        # Исходники стоят в нуле: коллекционные инстансы сами задают позицию.
+        coll, root = new_coll("pine_%d" % i)
+        before = set(bpy.data.objects)
+        pine_variant(coll, root, i)
+        for o in set(bpy.data.objects) - before:
+            move_to(o, coll)
+        variants.append(coll)
+    forest = bpy.data.collections.new("forest")
+    bpy.context.scene.collection.children.link(forest)
+    count = 0
+    positions = []
+    for side in (-1, 1):
+        for k in range(42):
+            x = side * random.uniform(19, 48)
+            y = random.uniform(-18, 100)
+            positions.append((x, y))
+    for k in range(26):
+        positions.append((random.uniform(-40, 40), random.uniform(96, 112)))
+    for (x, y) in positions:
+        # Оставляем свободную площадку гаража и подъезд к нему.
+        if -35 < x < -13 and -14 < y < 11:
+            continue
+        src = random.choice(variants)
+        inst = bpy.data.objects.new("pine_inst", None)
+        inst.instance_type = 'COLLECTION'
+        inst.instance_collection = src
+        inst.location = (x, y, slope_z(x, y) - 0.05)
+        s = random.uniform(0.75, 1.35)
+        inst.scale = (s, s, s)
+        inst.rotation_euler.z = random.uniform(0, 6.28)
+        forest.objects.link(inst)
+        count += 1
+    # Библиотечные исходники не должны стоять в центре склона.
+    for src in variants:
+        bpy.context.scene.collection.children.unlink(src)
+    return count
+
+# ---------- shop ----------
+wood = M("M_Wood", (0.42, 0.28, 0.16), 0.7)
+woodDark = M("M_WoodDark", (0.26, 0.16, 0.1), 0.75)
+woodLight = M("M_WoodLight", (0.6, 0.42, 0.26), 0.65)
+roofMat = M("M_Roof", (0.18, 0.2, 0.24), 0.6, 0.3)
+lampWarm = M("M_LampWarm", (1.0, 0.72, 0.4), 0.4, emit=3.5)
+shopGlass = M("M_ShopGlass", (0.5, 0.68, 0.8), 0.08, 0.3, alpha=0.25)
+
+def build_shop():
+    coll, root = new_coll("shop")
+    before = set(bpy.data.objects)
+    W, D, H = 8.0, 6.0, 3.1
+    # Пол и крыша
+    box("floor", (0, 0, 0.08), (W + 0.4, D + 0.4, 0.16), woodDark, root)
+    box("roof", (0, 0, H + 0.15), (W + 0.8, D + 0.8, 0.3), roofMat, root)
+    box("roof_snow", (0, 0, H + 0.36), (W + 0.85, D + 0.85, 0.16), whiteSnow, root)
+    # Стены: задняя (-Y) цельная, передняя (+Y) с большим окном вверх на склон
+    box("wall_back", (0, -D / 2, H / 2), (W, 0.2, H), wood, root)
+    box("wall_left", (-W / 2, 0, H / 2), (0.2, D, H), wood, root)
+    box("wall_right", (W / 2, 0, H / 2), (0.2, D, H), wood, root)
+    # Окно во всю переднюю стену: рама + стекло, смотрит вверх на склон
+    box("front_low", (0, D / 2, 0.45), (W, 0.2, 0.9), wood, root)
+    box("front_top", (0, D / 2, H - 0.25), (W, 0.2, 0.5), wood, root)
+    box("window", (0, D / 2, 1.85), (W - 0.6, 0.06, 1.8), shopGlass, root, 0.01)
+    for i in range(5):
+        box("mullion", (-W / 2 + 0.5 + i * (W - 1) / 4, D / 2, 1.85), (0.08, 0.16, 1.8), woodDark, root, 0.005)
+    box("sill", (0, D / 2 + 0.12, 0.92), (W, 0.3, 0.08), woodLight, root)
+    # Стойка проката
+    box("counter", (0, 1.2, 0.55), (4.6, 0.8, 1.0), woodDark, root)
+    box("counter_top", (0, 1.2, 1.08), (4.8, 0.95, 0.08), woodLight, root)
+    # Стеллаж со шлемами
+    for row in range(3):
+        box("shelf", (-W / 2 + 0.45, -1.2, 0.9 + row * 0.6), (0.7, 2.4, 0.06), woodLight, root)
+    # Лампы
+    for lx in (-2.0, 2.0):
+        cyl("lamp_cord", (lx, 0.6, H - 0.4), 0.015, 0.5, woodDark, root)
+        cone("lamp_shade", (lx, 0.6, H - 0.7), 0.3, 0.08, 0.22, woodDark, root)
+        sphere("lamp_bulb", (lx, 0.6, H - 0.8), (0.09, 0.09, 0.09), lampWarm, root)
+        ld = bpy.data.lights.new("shop_point", 'POINT')
+        ld.energy = 120
+        ld.color = (1.0, 0.72, 0.45)
+        lo = bpy.data.objects.new("shop_point", ld)
+        link_scene(lo)
+        lo.location = (lx, 0.6, H - 1.0)
+        lo.parent = root
+    # Вывеска на задней стене (читается при подходе снизу)
+    font = None
+    try:
+        font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
+    except Exception:
+        font = None
+    bpy.ops.object.text_add(location=(0, -D / 2 - 0.16, H - 0.55))
+    txt = bpy.context.object
+    txt.name = "sign_snezhny"
+    txt.data.body = "СНЕЖНЫЙ"
+    txt.data.size = 0.85
+    txt.data.extrude = 0.02
+    txt.data.align_x = 'CENTER'
+    if font:
+        txt.data.font = font
+    txt.rotation_euler = (math.pi / 2, 0, 0)
+    txt.data.materials.append(lampWarm)
+    txt.parent = root
+    # Дверь сбоку задней стены
+    box("door", (2.6, -D / 2 - 0.02, 1.0), (1.0, 0.12, 2.0), woodDark, root)
+    box("door_step", (2.6, -D / 2 - 0.5, 0.12), (1.4, 0.8, 0.14), woodLight, root)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    root.location = (0, -9, 0)
+    return coll
+
+# ---------- skis / snowboard ----------
+skiColors = {
+    "gold":  M("M_Ski_Gold", (0.85, 0.62, 0.14), 0.3, 0.6),
+    "green": M("M_Ski_Green", (0.16, 0.55, 0.3), 0.35, 0.3),
+    "red":   M("M_Ski_Red", (0.7, 0.12, 0.12), 0.35, 0.3),
+    "blue":  M("M_Ski_Blue", (0.12, 0.32, 0.72), 0.35, 0.3),
+    "pink":  M("M_Ski_Pink", (0.9, 0.4, 0.62), 0.35, 0.3),
+}
+skiBlack = M("M_SkiBinding", (0.08, 0.09, 0.11), 0.5, 0.3)
+steel2 = M("M_SkiEdge", (0.7, 0.74, 0.78), 0.25, 0.9)
+
+def ski_mesh(name, mat, root):
+    # Одна модель лыжи: длина 1.6, загнутый нос, кантики
+    L, W = 1.6, 0.1
+    verts = []
+    n = 10
+    for i in range(n + 1):
+        t = i / n
+        y = -L / 2 + L * t
+        lift = 0.12 * max(0, (t - 0.82) / 0.18) ** 2  # нос вверх
+        w = W * (0.8 + 0.2 * math.sin(t * math.pi))   # талия
+        verts.append((-w / 2, y, lift))
+        verts.append((w / 2, y, lift))
+    faces = [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(n)]
+    o = mesh_obj(name, verts, faces, mat, root)
+    sol = o.modifiers.new("Solidify", "SOLIDIFY")
+    sol.thickness = 0.014
+    bev = o.modifiers.new("Bevel", "BEVEL")
+    bev.width = 0.01
+    bev.segments = 2
+    box(name + "_binding", (0, -0.1, 0.035), (0.07, 0.3, 0.05), skiBlack, root, 0.01)
+    return o
+
+def build_ski_library():
+    coll, root = new_coll("ski", 220)
+    before = set(bpy.data.objects)
+    ski_mesh("ski_base", skiColors["red"], root)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+def build_board_library():
+    coll, root = new_coll("snowboard", 226)
+    before = set(bpy.data.objects)
+    boardMat = M("M_Board", (0.2, 0.2, 0.24), 0.4, 0.3)
+    L, W = 1.45, 0.28
+    verts = []
+    n = 10
+    for i in range(n + 1):
+        t = i / n
+        y = -L / 2 + L * t
+        lift = 0.09 * (abs(t - 0.5) * 2) ** 3
+        w = W * (0.85 + 0.15 * math.sin(t * math.pi))
+        verts.append((-w / 2, y, lift))
+        verts.append((w / 2, y, lift))
+    faces = [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(n)]
+    o = mesh_obj("board_base", verts, faces, boardMat, root)
+    sol = o.modifiers.new("Solidify", "SOLIDIFY")
+    sol.thickness = 0.016
+    for off in (-0.25, 0.25):
+        box("board_binding", (0, off, 0.05), (0.22, 0.12, 0.06), skiBlack, root, 0.01, (0, 0, 0.5))
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+def build_rack():
+    # Стойка у магазина: 5 лыж пяти цветов + сноуборд
+    coll, root = new_coll("rack")
+    before = set(bpy.data.objects)
+    box("rack_base", (0, 0, 0.06), (1.6, 0.5, 0.12), woodDark, root)
+    box("rack_bar", (0, 0, 1.15), (1.6, 0.06, 0.06), woodLight, root)
+    for s in (-1, 1):
+        box("rack_post", (s * 0.75, 0, 0.6), (0.08, 0.08, 1.2), woodDark, root)
+    for i, (cname, cmat) in enumerate(skiColors.items()):
+        before2 = set(bpy.data.objects)
+        sk = ski_mesh("ski_" + cname, cmat, None)
+        sk.rotation_euler = (math.pi / 2 - 0.12, 0, 0)
+        sk.location = (-0.6 + i * 0.3, 0, 0.9)
+        for o in set(bpy.data.objects) - before2:
+            if o.parent is None and o != sk:
+                o.parent = sk
+                o.location = (0, -0.1, 0.035)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    root.location = (-5.6, -5.4, 0)
+    return coll
+
+# ---------- character ----------
+def build_character():
+    coll, root = new_coll("character", 232)
+    before = set(bpy.data.objects)
+    suit = M("M_Suit", (0.75, 0.3, 0.12), 0.7)
+    pants = M("M_Pants", (0.12, 0.16, 0.24), 0.8)
+    skin = M("M_Skin", (0.85, 0.62, 0.5), 0.6)
+    helmet = M("M_Helmet", (0.9, 0.9, 0.92), 0.35)
+    goggles = M("M_Goggles", (0.1, 0.2, 0.3), 0.15, 0.5)
+    sphere("head", (0, 0, 1.62), (0.13, 0.13, 0.15), skin, root)
+    sphere("helmet", (0, 0.02, 1.68), (0.15, 0.15, 0.14), helmet, root)
+    box("goggles", (0, -0.11, 1.63), (0.22, 0.06, 0.07), goggles, root, 0.02)
+    sphere("torso", (0, 0, 1.12), (0.22, 0.15, 0.32), suit, root)
+    for s in (-1, 1):
+        cyl("arm", (s * 0.28, 0, 1.1), 0.07, 0.55, suit, root, (0, s * 0.25, 0))
+        sphere("glove", (s * 0.34, 0, 0.85), (0.07, 0.07, 0.08), skiBlack, root)
+        cyl("leg", (s * 0.11, 0, 0.55), 0.085, 0.75, pants, root)
+        box("boot", (s * 0.11, -0.05, 0.14), (0.16, 0.3, 0.16), skiBlack, root, 0.04)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+# ---------- lifts ----------
+liftSteel = M("M_LiftSteel", (0.3, 0.34, 0.4), 0.4, 0.7)
+liftRed = M("M_LiftRed", (0.6, 0.1, 0.14), 0.45)
+liftCab = M("M_LiftCab", (0.85, 0.86, 0.88), 0.35, 0.4)
+cableMat = M("M_Cable", (0.1, 0.11, 0.13), 0.5, 0.6)
+
+def lift_tower(root, y, zBase, h=5.5):
+    cyl("tower", (0, y, zBase + h / 2), 0.14, h, liftSteel, root)
+    box("tower_arm", (0, y, zBase + h), (2.4, 0.16, 0.16), liftSteel, root)
+    for s in (-1, 1):
+        cyl("sheave", (s * 1.0, y, zBase + h - 0.1), 0.22, 0.08, cableMat, root, (math.pi / 2, 0, 0))
+
+def build_lift(kind):
+    coll, root = new_coll("lift_" + kind, 240 + 10 * ["shaiba", "shvabra", "chairs", "gondola"].index(kind))
+    before = set(bpy.data.objects)
+    # Локальный пролёт 24 м: две опоры и кабель
+    lift_tower(root, 0, 0)
+    lift_tower(root, 24, 0)
+    for s in (-1, 1):
+        cyl("cable", (s * 1.0, 12, 5.35), 0.02, 24.4, cableMat, root, (math.pi / 2, 0, 0))
+    for k in range(4):
+        y = 3 + k * 6
+        if kind == "shaiba":
+            # Шайба: диск на палке, низко
+            cyl("disk_stick", (1.0, y, 2.6), 0.025, 5.3, liftSteel, root)
+            cyl("disk", (1.0, y, 0.6), 0.32, 0.08, liftRed, root)
+        elif kind == "shvabra":
+            # Швабра: Т-образная палка
+            cyl("t_stick", (1.0, y, 2.7), 0.03, 5.2, liftSteel, root)
+            box("t_bar", (1.0, y, 0.5), (0.7, 0.06, 0.06), liftRed, root)
+            cyl("t_hanger", (1.0, y, 5.2), 0.03, 0.4, liftSteel, root, (0, 0.5, 0))
+        elif kind == "chairs":
+            box("chair_seat", (1.0, y, 3.4), (1.1, 0.5, 0.08), liftRed, root)
+            box("chair_back", (1.0, y + 0.24, 3.7), (1.1, 0.08, 0.55), liftRed, root)
+            cyl("chair_hanger", (1.0, y, 4.4), 0.035, 1.9, liftSteel, root)
+            box("chair_frame", (1.0, y, 3.15), (1.1, 0.06, 0.06), liftSteel, root)
+        else:
+            sphere("cab_body", (1.0, y, 3.6), (0.75, 0.7, 0.85), liftCab, root)
+            box("cab_window", (1.0, y - 0.62, 3.7), (1.1, 0.06, 0.6), shopGlass, root, 0.05)
+            cyl("cab_hanger", (1.0, y, 4.8), 0.04, 1.2, liftSteel, root)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    return coll
+
+def place_chairs_in_scene(liftColl):
+    # Кресельная канатка вдоль правого края склона (x=18), от подножия к вершине
+    inst_root = bpy.data.objects.new("lift_line", None)
+    link_scene(inst_root)
+    # Детали уже заданы в мировых координатах, поэтому корень остаётся в нуле.
+    inst_root.location = (0, 0, 0)
+    towers_y = [0, 22, 45, 68, 88]
+    for y in towers_y:
+        inst = bpy.data.objects.new("tower_inst", None)
+        # только опоры: строим отдельно
+        z = slope_z(18, y)
+        cyl("line_tower", (18, y, z + 3.2), 0.16, 6.4, liftSteel, inst_root)
+        box("line_arm", (18, y, z + 6.4), (2.6, 0.18, 0.18), liftSteel, inst_root)
+    # Кабель двумя пролётами по высоте
+    for i in range(len(towers_y) - 1):
+        y0, y1 = towers_y[i], towers_y[i + 1]
+        z0 = slope_z(18, y0) + 6.3
+        z1 = slope_z(18, y1) + 6.3
+        mid = ((y0 + y1) / 2, (z0 + z1) / 2)
+        length = math.hypot(y1 - y0, z1 - z0)
+        ang = math.atan2(z1 - z0, y1 - y0)
+        cyl("line_cable", (18, mid[0], mid[1]), 0.025, length, cableMat, inst_root, (math.pi / 2 - ang, 0, 0))
+    # Кресла по линии
+    for k in range(9):
+        y = 4 + k * 9.5
+        z = slope_z(18, y) + 6.3
+        cyl("chair_hang", (18.8, y, z - 1.0), 0.035, 2.0, liftSteel, inst_root)
+        box("chair_seat", (18.8, y, z - 2.0), (1.1, 0.5, 0.08), liftRed, inst_root)
+        box("chair_back", (18.8, y + 0.24, z - 1.7), (1.1, 0.08, 0.55), liftRed, inst_root)
+
+# ---------- garage: парковка и покупка техники, без машин на локации ----------
+def build_garage():
+    coll, root = new_coll("garage")
+    before = set(bpy.data.objects)
+    concrete = M("M_GarageConcrete", (0.26, 0.29, 0.32), 0.92)
+    metal = M("M_GarageMetal", (0.16, 0.21, 0.25), 0.48, 0.55)
+    doorMat = M("M_GarageDoors", (0.1, 0.14, 0.18), 0.55, 0.45)
+    marking = M("M_GarageMarking", (0.82, 0.86, 0.88), 0.75)
+    screen = M("M_GarageScreen", (0.12, 0.65, 0.86), 0.25, 0.25, emit=1.4)
+    W, D, H = 16.0, 9.0, 4.4
+    box("garage_floor", (0, 0, 0.08), (W + 1.2, D + 2.0, 0.16), concrete, root)
+    box("garage_back", (0, D / 2, H / 2), (W, 0.25, H), metal, root)
+    for s in (-1, 1):
+        box("garage_side", (s * W / 2, 0, H / 2), (0.25, D, H), metal, root)
+    box("garage_roof", (0, 0, H + 0.12), (W + 0.7, D + 0.7, 0.25), roofMat, root)
+    box("garage_roof_snow", (0, 0, H + 0.3), (W + 0.8, D + 0.8, 0.14), whiteSnow, root)
+    # Пять открытых мест: техника появляется здесь только после выдачи игроку.
+    for i in range(6):
+        x = -7.5 + i * 3.0
+        box("garage_column", (x, -D / 2, 1.8), (0.22, 0.35, 3.6), doorMat, root)
+        box("bay_line", (x, -0.2, 0.18), (0.07, 7.8, 0.02), marking, root, 0)
+    box("garage_header", (0, -D / 2, 3.95), (W, 0.35, 0.8), metal, root)
+    for i in range(5):
+        x = -6.0 + i * 3.0
+        box("bay_stop", (x, 2.8, 0.25), (1.8, 0.22, 0.22), doorMat, root)
+        box("bay_light", (x, 0, H - 0.18), (1.6, 0.18, 0.08), lampWarm, root, 0.01)
+        ld = bpy.data.lights.new("garage_point", 'POINT')
+        ld.energy = 90
+        ld.color = (1.0, 0.78, 0.52)
+        lo = bpy.data.objects.new("garage_point", ld)
+        link_scene(lo)
+        lo.location = (x, -0.5, H - 0.5)
+        lo.parent = root
+    # Терминал покупки у правого края; логику и цены задаёт Cursor.
+    box("purchase_terminal", (6.5, -5.25, 1.15), (0.85, 0.55, 1.8), doorMat, root, 0.08)
+    box("purchase_screen", (6.5, -5.55, 1.45), (0.65, 0.05, 0.7), screen, root, 0.04)
+    box("purchase_base", (6.5, -5.25, 0.18), (1.15, 0.85, 0.18), concrete, root)
+    try:
+        font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
+    except Exception:
+        font = None
+    def garage_text(name, body, loc, size):
+        bpy.ops.object.text_add(location=loc)
+        txt = bpy.context.object
+        txt.name = name
+        txt.data.body = body
+        txt.data.size = size
+        txt.data.align_x = 'CENTER'
+        txt.data.extrude = 0.008
+        txt.rotation_euler = (math.pi / 2, 0, 0)
+        txt.data.materials.append(lampWarm)
+        if font:
+            txt.data.font = font
+        txt.parent = root
+    garage_text("garage_sign", "ГАРАЖ", (0, -D / 2 - 0.2, 3.72), 0.58)
+    for i in range(5):
+        garage_text("bay_number", str(i + 1), (-6.0 + i * 3.0, -D / 2 - 0.21, 3.12), 0.32)
+    garage_text("purchase_sign", "ТЕХНИКА", (6.5, -5.57, 2.25), 0.19)
+    for o in set(bpy.data.objects) - before:
+        move_to(o, coll)
+    root.location = (-24, -3, 0)
+    return coll
+
+# ---------- weather ----------
+def build_snowfall():
+    flake = M("M_Flake", (0.95, 0.97, 1.0), 0.6, emit=0.4)
+    coll = bpy.data.collections.new("weather_snowfall")
+    bpy.context.scene.collection.children.link(coll)
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.03, location=(0, 0, -100))
+    proto = bpy.context.object
+    proto.name = "flake_proto"
+    proto.data.materials.append(flake)
+    move_to(proto, coll)
+    for i in range(350):
+        o = bpy.data.objects.new("flake", proto.data)
+        x = random.uniform(-28, 28)
+        y = random.uniform(-14, 96)
+        z = slope_z(x, y) + random.uniform(1, 17)
+        o.location = (x, y, z)
+        coll.objects.link(o)
+    proto.hide_render = True
+    proto.hide_viewport = True
+
+# ---------- sky / light ----------
+def make_world(dusk=False):
+    world = bpy.data.worlds.new("Dusk" if dusk else "Dawn")
+    world.use_nodes = True
+    nt = world.node_tree
+    bg = next(n for n in nt.nodes if n.type == 'BACKGROUND')
+    sky = nt.nodes.new("ShaderNodeTexSky")
+    try:
+        sky.sky_type = 'NISHITA'
+    except Exception:
+        pass
+    sky.sun_elevation = math.radians(2 if dusk else 6)
+    sky.sun_rotation = math.radians(115 if dusk else 65)
+    sky.altitude = 0.1
+    sky.air_density = 1.1
+    if hasattr(sky, "dust_density"):
+        sky.dust_density = 2.6 if dusk else 1.6
+    bg.inputs["Strength"].default_value = 0.28 if dusk else 0.32
+    nt.links.new(sky.outputs["Color"], bg.inputs["Color"])
+    return world
+
+def setup_light(dusk=False):
+    sun_data = bpy.data.lights.new("Sun", 'SUN')
+    sun_data.energy = 1.2 if dusk else 1.9
+    sun_data.color = (1.0, 0.55, 0.5) if dusk else (1.0, 0.78, 0.55)
+    sun_data.angle = 0.08
+    sun = bpy.data.objects.new("Sun", sun_data)
+    link_scene(sun)
+    sun.rotation_euler = (math.radians(82 if dusk else 74), 0, math.radians(115 if dusk else 65))
+    # Мягкий fill снега
+    area_data = bpy.data.lights.new("Fill", 'AREA')
+    area_data.energy = 380
+    area_data.size = 25
+    area = bpy.data.objects.new("Fill", area_data)
+    link_scene(area)
+    area.location = (0, 35, 45)
+    # Дымка
+    if not bpy.data.objects.get("haze"):
+        hazeMat = bpy.data.materials.new("M_Haze")
+        hazeMat.use_nodes = True
+        nt = hazeMat.node_tree
+        nt.nodes.clear()
+        vol = nt.nodes.new("ShaderNodeVolumePrincipled")
+        vol.inputs["Density"].default_value = 0.0012
+        vol.inputs["Color"].default_value = (0.75, 0.82, 0.92, 1)
+        vol.inputs["Anisotropy"].default_value = 0.35
+        outN = nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(vol.outputs["Volume"], outN.inputs["Volume"])
+        haze = box("haze", (0, 45, 25), (150, 170, 70), hazeMat, None, 0)
+    return sun
+
+# ---------- cameras ----------
+def setup_camera():
+    bpy.ops.object.camera_add(location=(15, -27, 9))
+    cam = bpy.context.object
+    cam.name = "cam_main"
+    cam.rotation_euler = (mathutils.Vector((-1, 8, 3.5)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
+    cam.data.lens = 34
+    bpy.context.scene.camera = cam
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_EEVEE'
+    scene.render.resolution_x = 1800
+    scene.render.resolution_y = 1000
+    scene.render.resolution_percentage = 100
+    try:
+        scene.eevee.use_raytracing = False
+    except Exception:
+        pass
+    return cam
+
+# ---------- build all ----------
+terrain = build_terrain()
+strip = build_strip()
+whiteFull = build_white_slope()
+glow = build_glow()
+forestCount = build_forest()
+shopColl = build_shop()
+rackColl = build_rack()
+skiColl = build_ski_library()
+boardColl = build_board_library()
+charColl = build_character()
+# Персонаж у входа в магазин
+charColl.objects["character_root"].location = (2.0, -13.5, 0)
+charColl.objects["character_root"].rotation_euler.z = math.pi
+# Сноуборд у стойки
+boardColl.objects["snowboard_root"].location = (-6.6, -5.2, 0.75)
+boardColl.objects["snowboard_root"].rotation_euler = (math.pi / 2 - 0.15, 0, 0.2)
+
+liftColls = {k: build_lift(k) for k in ("shaiba", "shvabra", "chairs", "gondola")}
+place_chairs_in_scene(liftColls["chairs"])
+
+# Вся техника хранится отдельно; в стартовой локации виден только пустой гараж.
+garageColl = build_garage()
+
+build_snowfall()
+scene = bpy.context.scene
+scene.world = make_world(dusk=False)
+setup_light(dusk=False)
+setup_camera()
+bpy.ops.wm.save_as_mainfile(filepath=OUT + "/resort.blend")
+result = {"objects": len(bpy.data.objects), "forest": forestCount, "blend": OUT + "/resort.blend"}
