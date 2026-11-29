@@ -33,26 +33,19 @@
     <div class="stage" id="stage">
       <canvas id="view" width="1280" height="720" aria-label="Вид из магазина проката или от снегохода"></canvas>
       <div id="intro-mark" hidden>
-        <button type="button" id="prompt-hide" class="prompt-x">Скрыть</button>
         <p class="mark-kicker">совместная работа</p>
         <h2>Let it Snow</h2>
-        <p class="mark-copy">Старт у снегохода. Игра не ждёт эту карточку.</p>
-        <div class="prompt-row">
-          <button type="button" id="intro-go">К делу</button>
-        </div>
+        <p class="mark-copy">Старт у снегохода. H — скрыть, Enter — дальше. Карточка игру не держит.</p>
       </div>
       <div id="bubble" hidden></div>
       <div id="banner" hidden>
-        <button type="button" id="banner-hide" class="prompt-x">Скрыть</button>
         <p id="banner-text"></p>
       </div>
       <div id="brief" hidden>
-        <button type="button" id="brief-hide" class="prompt-x">Скрыть</button>
         <p id="brief-msg"></p>
         <ol id="brief-steps"></ol>
-        <div id="brief-actions"></div>
+        <p id="brief-actions" class="prompt-keys">H — скрыть · Enter — шаг</p>
       </div>
-      <button type="button" id="prompt-show" hidden>Подсказки</button>
       <div id="floaters"></div>
       <div id="groom-meter" hidden>
         <span class="gm-title">Склон подготовлен</span>
@@ -64,7 +57,7 @@
 
     <div class="walk" id="walk" role="group" aria-label="Куда подойти"></div>
     <p class="goal" id="goal"></p>
-    <p class="hint" id="hint">Начало дня — снаружи у снегохода: сядьте (E), опустите ковш (F) и раскатайте склон до 99%. Заказы и найм — на компьютере в магазине (E рядом с ним). Цены ставит касса.</p>
+    <p class="hint" id="hint">H — подсказки, Enter — шаг. Снегоход: E сесть, F ковш. Короткая полоса перед ним, два раза вверх и два вниз. Компьютер в комнате отдыха расширяет склон позже. Цены ставит касса.</p>
 
     <footer class="foot">
       <div class="log" id="log" aria-live="polite"></div>

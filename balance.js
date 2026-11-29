@@ -53,6 +53,15 @@
   const GROOM_REWARD = 1000;
   const LIFT_REPAIR = 100;
   const AUTOSTART_COST = 1800;
+  // Groomable and skiable strip only. Kimi's terrain mesh is not scaled to this.
+  // Level 0 is 2.2 m wide: four passes of the 0.6 m starting blade cover it.
+  const SLOPE_LEVELS = [
+    { x0: -6.5, x1: -4.3, z0: -14.5, z1: -2.8 },
+    { x0: -11, x1: 0, z0: -28, z1: -2.8 },
+    { x0: -15, x1: 8, z0: -40, z1: -3.2 },
+    { x0: -15, x1: 15, z0: -48, z1: -4 },
+  ];
+  const SLOPE_EXPAND_COST = [2600, 9800, 36000];
   const TUTORIAL_NEED = 5;
 
   const SHOPS = [
@@ -282,6 +291,7 @@
       liftRepaired: false,
       liftRunning: false,
       liftAutostart: false,
+      slopeLevel: 0,
       groomReward: false,
       boxes: [],
       boardsBought: 0,
@@ -418,9 +428,11 @@
     const age = Math.max(0, Math.min(RENTAL_HOLD, RENTAL_HOLD - r.left));
     const u = age / RENTAL_HOLD;
     const lane = r.lane || 0;
+    const track = r.track || SLOPE_LEVELS[0];
     const door = { x: 0.15 + lane * 0.15, z: -0.6 };
-    const base = { x: 1.6 + lane, z: -7 };
-    const top = { x: 1.6 + lane, z: -24 };
+    const midX = Math.max(track.x0 + 0.3, Math.min(track.x1 - 0.3, (track.x0 + track.x1) / 2 + lane * 0.35));
+    const base = { x: midX, z: track.z1 - 0.35 };
+    const top = { x: midX, z: track.z0 + 0.45 };
     const cuts = [0, 0.15, 0.32, 0.50, 0.67, 0.85, 1];
     const pts = [door, base, top, base, top, base, door];
     const phases = ["toLift", "up", "down", "up", "down", "back"];
@@ -484,6 +496,9 @@
     if (state.liftRepaired == null) state.liftRepaired = !!state.liftReady;
     if (state.liftRunning == null) state.liftRunning = !!state.liftReady;
     if (state.liftAutostart == null) state.liftAutostart = false;
+    if (state.slopeLevel == null) state.slopeLevel = 0;
+    if (state.slopeLevel < 0) state.slopeLevel = 0;
+    if (state.slopeLevel > SLOPE_LEVELS.length - 1) state.slopeLevel = SLOPE_LEVELS.length - 1;
     if (!Array.isArray(state.boxes)) state.boxes = [];
     if (state.boardsBought == null) state.boardsBought = 0;
     if (state.groomReward == null) state.groomReward = true;
@@ -615,6 +630,7 @@
         left: RENTAL_HOLD,
         color: pair.color,
         lane: ((state.nextId % 5) - 2) * 0.55,
+        track: slopeRect(state),
       };
       placeRental(rental);
       state.rentals.push(rental);
@@ -727,6 +743,37 @@
   function repairOrStart(state) {
     if (!state.liftRepaired) return repairLift(state);
     return startLift(state);
+  }
+
+  function slopeRect(state) {
+    const level = Math.max(0, Math.min(SLOPE_LEVELS.length - 1, (state && state.slopeLevel) || 0));
+    const s = SLOPE_LEVELS[level];
+    return { x0: s.x0, x1: s.x1, z0: s.z0, z1: s.z1, level: level, max: SLOPE_LEVELS.length - 1 };
+  }
+
+  function slopeSizeText(state) {
+    const s = slopeRect(state);
+    const w = Math.round((s.x1 - s.x0) * 10) / 10;
+    const len = Math.round((s.z1 - s.z0) * 10) / 10;
+    return w + "×" + len + " м";
+  }
+
+  function buySlope(state) {
+    const events = [];
+    const level = state.slopeLevel || 0;
+    if (level >= SLOPE_LEVELS.length - 1) {
+      events.push({ type: "nope", text: "Склон уже на всю площадку" });
+      return events;
+    }
+    const cost = SLOPE_EXPAND_COST[level];
+    if (state.cash < cost) {
+      events.push({ type: "nope", text: "Нужно " + cost + " ★" });
+      return events;
+    }
+    state.cash -= cost;
+    state.slopeLevel = level + 1;
+    events.push({ type: "upgrade", text: "Склон шире: " + slopeSizeText(state), amount: -cost });
+    return events;
   }
 
   function buyAutostart(state) {
@@ -1069,6 +1116,7 @@
       liftReady: state.liftReady,
       liftRepaired: state.liftRepaired,
       liftAutostart: state.liftAutostart,
+      slopeLevel: state.slopeLevel,
       groomReward: state.groomReward,
     };
     const blank = freshState();
@@ -1081,6 +1129,7 @@
     state.nextId = keep.nextId;
     state.liftRepaired = !!keep.liftRepaired;
     state.liftAutostart = !!keep.liftAutostart;
+    state.slopeLevel = keep.slopeLevel || 0;
     state.liftRunning = !!(state.liftAutostart && state.liftRepaired);
     state.liftReady = state.liftRunning;
     state.groomReward = !!keep.groomReward;
@@ -1111,6 +1160,7 @@
     }
     if (action.type === "lift-start") return repairOrStart(state);
     if (action.type === "autostart") return buyAutostart(state);
+    if (action.type === "slope") return buySlope(state);
     if (action.type === "lift") return buyLift(state);
     if (action.type === "shop") return buyShop(state);
     if (action.type === "machine") return buyMachine(state);
@@ -1299,6 +1349,11 @@
       liftRunning: !!state.liftRunning,
       liftAutostart: !!state.liftAutostart,
       autostartCost: state.liftAutostart ? 0 : AUTOSTART_COST,
+      slopeLevel: slopeRect(state).level,
+      slopeMax: SLOPE_LEVELS.length - 1,
+      slopeSize: slopeSizeText(state),
+      slopeCost: (state.slopeLevel || 0) >= SLOPE_LEVELS.length - 1 ? 0 : SLOPE_EXPAND_COST[state.slopeLevel || 0],
+      slopeRect: slopeRect(state),
       liftRepair: LIFT_REPAIR,
       liftCost: state.liftRepaired ? nextLiftCost(state) : 0,
       boxes: (state.boxes || []).map(function (b) { return { id: b.id, color: b.color }; }),
@@ -1387,6 +1442,13 @@
     assert(trip.rentals[0].run === RENTAL_RUNS && trip.rentals[0].phase === "down", "the second run happens before the return");
     tick(trip, 5, { serve: false, rng: makeRng(4) });
     assert(trip.rentals.length === 0 && trip.out.ski1 === 0, "skis come back after two runs");
+    const small = slopeRect(freshState());
+    assert((small.x1 - small.x0) <= 2.4 && (small.z1 - small.z0) <= 14, "the starting slope is a short strip");
+    const grown = freshState();
+    grown.cash = SLOPE_EXPAND_COST[0];
+    const bought = buySlope(grown);
+    assert(grown.slopeLevel === 1 && grown.cash === 0 && bought[0].type === "upgrade", "slope expansion is a computer purchase");
+    assert(slopeRect(grown).x1 - slopeRect(grown).x0 > small.x1 - small.x0, "the purchase widens the strip");
     const fall = freshState();
     fall.phase = "open";
     fall.dayLeft = 40;
@@ -1569,6 +1631,8 @@
     unpackOne: unpackOne,
     repairOrStart: repairOrStart,
     buyAutostart: buyAutostart,
+    buySlope: buySlope,
+    slopeRect: slopeRect,
     rackCount: rackCount,
     awardCups: awardCups,
     buyLift: buyLift,

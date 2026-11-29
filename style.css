@@ -159,7 +159,7 @@ canvas {
 #brief-steps li { padding: 1px 4px; border-radius: 4px; }
 #brief-steps li.on { color: var(--lamp); }
 #brief-steps li.ok { color: #9ddead; }
-#brief-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#brief-actions, .prompt-keys { margin: 4px 0 0; color: #5c6b62; font-size: 11px; }
 #brief-actions button,
 #intro-go,
 .prompt-x {
