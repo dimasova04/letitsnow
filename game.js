@@ -214,9 +214,18 @@
   // White strips and the percent start only once the lift slope has risen.
   // The flat yard, the shop apron and the road stay at ground 0 and do not count.
   const GROOM_RISE = 0.45;
+  // Downhill end of the yellow ribbon, same rule as the mesh: center height.
+  const GUIDE_FOOT = (function () {
+    const cx = (GUIDE.x0 + GUIDE.x1) / 2;
+    let zDown = GUIDE.z0;
+    for (let z = GUIDE.z0; z <= GUIDE.z1; z += 0.4) {
+      if (groundY(cx, z) >= GROOM_RISE) zDown = z;
+    }
+    return zDown;
+  })();
   function onGroom(x, z) {
     if (x < GUIDE.x0 || x > GUIDE.x1) return false;
-    if (z < GUIDE.z0 || z > GUIDE.z1) return false;
+    if (z < GUIDE.z0 || z > GUIDE_FOOT) return false;
     return groundY(x, z) >= GROOM_RISE;
   }
   function resetPass() {
@@ -391,7 +400,7 @@
     if (introOn()) {
       state.intro.seated = true;
       state.intro.left = true;
-      state.intro.msg = "Вы за машиной. Нос смотрит на гору. Ковш F, белые полосы — на склоне у подъёмника. На 99% можно открывать магазин.";
+      state.intro.msg = "Вы за машиной. Нос смотрит на гору. Ковш F, белые полосы — только на жёлтой полосе у подъёмника. Когда она закрыта, склон готов.";
     }
   }
 
@@ -434,7 +443,7 @@
   function startBrief() {
     if (!introOn()) return;
     state.intro.started = true;
-    state.intro.msg = "Вы у снегохода, не в магазине. Сядьте и прокатайте склон. На 99% в кассе будет 1000 ★.";
+    state.intro.msg = "Вы у снегохода, не в магазине. Сядьте и закройте жёлтую полосу. Склон готов — в кассе 1000 ★.";
     briefSig = "";
     persist();
   }
@@ -462,7 +471,7 @@
     const need = R.TUTORIAL_NEED;
     const items = [
       ["sit", "Сесть на снегоход"],
-      ["groom", "Опустить ковш и закрыть склон · " + Math.round(R.groomPct(state)) + "%"],
+      ["groom", "Опустить ковш и закрыть жёлтую полосу"],
       ["shop", "Открыть магазин"],
       ["stock", "На стойке лыжи " + R.rackCount(state, "ski") + "/" + need + " · сноуборды " + R.rackCount(state, "board") + "/" + need],
       ["lift", "У подъёмника: починить и запустить"],
@@ -508,11 +517,10 @@
     if (els.bannerBox) els.bannerBox.hidden = true;
     if (!promptsHidden && state.phase === "groom" && !introOn()) {
       els.bannerBox.hidden = false;
-      const pct = Math.round(R.groomPct(state));
       const how = driving
         ? (bladeDown ? "Ковш опущен — ведите по склону." : "Опустите ковш (F), без него полоса не остаётся.")
         : (state.groomersWorking ? "Ратракчики уже едут. Можно сесть самому (E)." : "Подойдите к машине и сядьте (E).");
-      els.banner.textContent = "Магазин закрыт. Склон " + pct + "%. " + how;
+      els.banner.textContent = "Магазин закрыт, пока жёлтая полоса не закрыта. " + how;
     } else if (els.banner) {
       els.banner.textContent = "";
     }
@@ -644,7 +652,7 @@
       els.spot.hidden = false;
       els.spot.innerHTML =
         "<h2>" + esc(v.machine.name) + "</h2>" +
-        "<p>" + v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м. Склон " + Math.round(v.groomPct) + "%.</p>" +
+        "<p>" + v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м. Закройте жёлтую полосу.</p>" +
         (driving
           ? '<button type="button" class="primary" data-act="blade">' + (bladeDown ? "Поднять ковш" : "Опустить ковш") + '</button><button type="button" data-act="drive">Слезть</button>'
           : '<button type="button" class="primary" data-act="sit">Сесть</button>') +
@@ -1074,8 +1082,13 @@
       take(events);
       if (introOn() && !state.intro.groomed && R.groomPct(state) >= 99) {
         state.intro.groomed = true;
-        state.intro.msg = "Склон готов. В кассе 1000 ★. Откройте магазин. Заказы — на компьютере в комнате отдыха.";
-        say("Склон прикатан");
+        state.intro.shop = true;
+        state.phase = "open";
+        state.metersLeft = 0;
+        state.dayLeft = R.DAY_OPEN;
+        state.spawnIn = 2.2;
+        state.intro.msg = "Склон готов. В кассе 1000 ★. Магазин открыт.";
+        say("Склон готов");
       }
       if (introOn() && introStep() === "lift" && !state.intro.liftTold) {
         state.intro.liftTold = true;

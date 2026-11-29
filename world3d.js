@@ -489,7 +489,6 @@
       const g = new THREE.Group();
       if (characterTpl) {
         const person = characterTpl.clone(true);
-        person.scale.setScalar(0.62);
         g.add(person);
       } else {
         g.add(makePerson(0x3557a0, false));
@@ -790,7 +789,6 @@
       characterTpl = model;
       while (guest.children.length) guest.remove(guest.children[0]);
       const fig = model.clone(true);
-      fig.scale.setScalar(0.62);
       guest.add(fig);
       while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
     });
@@ -885,7 +883,7 @@
           const p = Math.max(0, Math.min(100, opts.groomPct));
           gmEl.hidden = false;
           if (gmFill) gmFill.style.width = p.toFixed(1) + "%";
-          if (gmPct) gmPct.textContent = Math.round(p) + "%";
+          if (gmPct) gmPct.textContent = p >= 99 ? "склон готов" : Math.round(p) + "%";
           gmEl.classList.toggle("done", p >= 99);
         } else {
           gmEl.hidden = true;
