@@ -289,9 +289,22 @@ def build_shop():
     # Стойка проката
     box("counter", (0, 1.2, 0.55), (4.6, 0.8, 1.0), woodDark, root)
     box("counter_top", (0, 1.2, 1.08), (4.8, 0.95, 0.08), woodLight, root)
-    # Стеллаж со шлемами
+    # Стеллаж с шестью шлемами
+    helmetMats = [skiColors["red"], skiColors["blue"], skiColors["gold"]]
     for row in range(3):
-        box("shelf", (-W / 2 + 0.45, -1.2, 0.9 + row * 0.6), (0.7, 2.4, 0.06), woodLight, root)
+        shelfZ = 0.9 + row * 0.6
+        box("shelf", (-W / 2 + 0.45, -1.2, shelfZ), (0.7, 2.4, 0.06), woodLight, root)
+        for col in range(2):
+            sphere("rental_helmet", (-W / 2 + 0.45, -1.85 + col * 1.25, shelfZ + 0.2), (0.22, 0.25, 0.19), helmetMats[(row + col) % 3], root)
+    # Касса на стойке: основание, экран и небольшой терминал.
+    box("cash_register", (1.45, 1.15, 1.22), (0.6, 0.5, 0.24), skiBlack, root, 0.04)
+    box("cash_screen", (1.45, 1.0, 1.52), (0.55, 0.08, 0.4), skiBlack, root, 0.025, (math.radians(-12), 0, 0))
+    box("cash_screen_glow", (1.45, 0.95, 1.52), (0.45, 0.025, 0.3), M("M_CashScreen", (0.15, 0.65, 0.72), 0.3, emit=0.8), root, 0.01)
+    box("card_terminal", (0.85, 0.95, 1.18), (0.18, 0.28, 0.12), skiBlack, root, 0.025)
+    # Скамья для переобувания у правой стены.
+    box("bench", (3.35, -0.6, 0.48), (0.65, 2.0, 0.14), woodLight, root)
+    for by in (-1.35, 0.15):
+        box("bench_leg", (3.35, by, 0.25), (0.45, 0.1, 0.45), woodDark, root)
     # Лампы
     for lx in (-2.0, 2.0):
         cyl("lamp_cord", (lx, 0.6, H - 0.4), 0.015, 0.5, woodDark, root)
@@ -437,7 +450,8 @@ def build_board_rack():
     txt.parent = root
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
-    root.location = (-8.2, -5.4, 0)
+    # Внутри проката: правая половина задней стены (мировые координаты).
+    root.location = (1.5, -11.1, 0)
     return coll
 
 def build_rack():
@@ -477,7 +491,8 @@ def build_rack():
     txt.parent = root
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
-    root.location = (-5.6, -5.4, 0)
+    # Внутри проката: левая половина задней стены (мировые координаты).
+    root.location = (-1.5, -11.1, 0)
     return coll
 
 # ---------- character ----------
@@ -585,34 +600,29 @@ def build_garage():
     doorMat = M("M_GarageDoors", (0.1, 0.14, 0.18), 0.55, 0.45)
     marking = M("M_GarageMarking", (0.82, 0.86, 0.88), 0.75)
     screen = M("M_GarageScreen", (0.12, 0.65, 0.86), 0.25, 0.25, emit=1.4)
-    W, D, H = 16.0, 9.0, 4.4
-    box("garage_floor", (0, 0, 0.08), (W + 1.2, D + 2.0, 0.16), concrete, root)
+    W, D, H = 5.6, 8.0, 4.2
+    box("garage_floor", (0, 0, 0.08), (W + 1.0, D + 1.6, 0.16), concrete, root)
     box("garage_back", (0, D / 2, H / 2), (W, 0.25, H), metal, root)
     for s in (-1, 1):
         box("garage_side", (s * W / 2, 0, H / 2), (0.25, D, H), metal, root)
+        box("garage_column", (s * 2.45, -D / 2, 1.8), (0.25, 0.35, 3.6), doorMat, root)
+        box("bay_line", (s * 2.2, -0.2, 0.18), (0.07, 6.8, 0.02), marking, root, 0)
     box("garage_roof", (0, 0, H + 0.12), (W + 0.7, D + 0.7, 0.25), roofMat, root)
     box("garage_roof_snow", (0, 0, H + 0.3), (W + 0.8, D + 0.8, 0.14), whiteSnow, root)
-    # Пять открытых мест: техника появляется здесь только после выдачи игроку.
-    for i in range(6):
-        x = -7.5 + i * 3.0
-        box("garage_column", (x, -D / 2, 1.8), (0.22, 0.35, 3.6), doorMat, root)
-        box("bay_line", (x, -0.2, 0.18), (0.07, 7.8, 0.02), marking, root, 0)
-    box("garage_header", (0, -D / 2, 3.95), (W, 0.35, 0.8), metal, root)
-    for i in range(5):
-        x = -6.0 + i * 3.0
-        box("bay_stop", (x, 2.8, 0.25), (1.8, 0.22, 0.22), doorMat, root)
-        box("bay_light", (x, 0, H - 0.18), (1.6, 0.18, 0.08), lampWarm, root, 0.01)
-        ld = bpy.data.lights.new("garage_point", 'POINT')
-        ld.energy = 90
-        ld.color = (1.0, 0.78, 0.52)
-        lo = bpy.data.objects.new("garage_point", ld)
-        link_scene(lo)
-        lo.location = (x, -0.5, H - 0.5)
-        lo.parent = root
-    # Терминал покупки у правого края; логику и цены задаёт Cursor.
-    box("purchase_terminal", (6.5, -5.25, 1.15), (0.85, 0.55, 1.8), doorMat, root, 0.08)
-    box("purchase_screen", (6.5, -5.55, 1.45), (0.65, 0.05, 0.7), screen, root, 0.04)
-    box("purchase_base", (6.5, -5.25, 0.18), (1.15, 0.85, 0.18), concrete, root)
+    box("garage_header", (0, -D / 2, 3.8), (W, 0.35, 0.8), metal, root)
+    # Единственное место: покупка возможна только после прихода к терминалу.
+    box("bay_stop", (0, 2.6, 0.25), (2.2, 0.22, 0.22), doorMat, root)
+    box("bay_light", (0, 0, H - 0.18), (2.2, 0.18, 0.08), lampWarm, root, 0.01)
+    ld = bpy.data.lights.new("garage_point", 'POINT')
+    ld.energy = 120
+    ld.color = (1.0, 0.78, 0.52)
+    lo = bpy.data.objects.new("garage_point", ld)
+    link_scene(lo)
+    lo.location = (0, -0.5, H - 0.5)
+    lo.parent = root
+    box("purchase_terminal", (1.8, -4.6, 1.15), (0.85, 0.55, 1.8), doorMat, root, 0.08)
+    box("purchase_screen", (1.8, -4.9, 1.45), (0.65, 0.05, 0.7), screen, root, 0.04)
+    box("purchase_base", (1.8, -4.6, 0.18), (1.15, 0.85, 0.18), concrete, root)
     try:
         font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
     except Exception:
@@ -630,13 +640,11 @@ def build_garage():
         if font:
             txt.data.font = font
         txt.parent = root
-    garage_text("garage_sign", "ГАРАЖ", (0, -D / 2 - 0.2, 3.72), 0.58)
-    for i in range(5):
-        garage_text("bay_number", str(i + 1), (-6.0 + i * 3.0, -D / 2 - 0.21, 3.12), 0.32)
-    garage_text("purchase_sign", "ТЕХНИКА", (6.5, -5.57, 2.25), 0.19)
+    garage_text("garage_sign", "ГАРАЖ", (0, -D / 2 - 0.2, 3.58), 0.58)
+    garage_text("purchase_sign", "ТЕХНИКА", (1.8, -4.92, 2.25), 0.19)
     for o in set(bpy.data.objects) - before:
         move_to(o, coll)
-    root.location = (-24, -3, 0)
+    root.location = (-18, -3, 0)
     return coll
 
 # ---------- distant snowy hills and forest horizon ----------
