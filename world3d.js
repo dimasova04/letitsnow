@@ -245,10 +245,12 @@
       new THREE.BoxGeometry(0.04, 0.04, 20),
       mat(0x2a3138, { metalness: 0.4, roughness: 0.4 })
     );
-    cable.position.set(1.6, 3.35, -16);
+    cable.position.set(1.6, 2.15, -16);
     lift.add(cable);
-    const liftChairs = [];
-    for (let i = 0; i < 6; i++) liftChairs.push(chair(lift, 1.6, -8 - i * 3.1));
+    // Стартовый подъёмник — одноместная шайба (SYNC.md): диск на шесте,
+    // гость стоит на снегу. Кресла — только у более позднего уровня.
+    const liftPlatters = [];
+    for (let i = 0; i < 6; i++) liftPlatters.push(platter(lift, 1.6, -8 - i * 3.1));
     scene.add(lift);
 
     // Машины: 5 уровней прогрессии (SYNC.md). GLB-модели из
@@ -457,6 +459,17 @@
           g.add(ski);
         }
       }
+      // Жердь с диском шайбы: видна только в фазе "up" — гость стоит на снегу
+      // и держит её (SYNC.md: стартовый подъёмник — одноместная шайба).
+      const tow = new THREE.Group();
+      const towPole = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.2, 0.03), mat(0x2a3138, { metalness: 0.4 }));
+      towPole.position.set(0.16, 1.55, 0);
+      const towDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.035, 14), mat(0xe8b23a, { roughness: 0.5 }));
+      towDisc.position.set(0.16, 0.95, 0);
+      tow.add(towPole, towDisc);
+      tow.visible = false;
+      g.add(tow);
+      g.userData.tow = tow;
       return g;
     }
 
@@ -481,13 +494,14 @@
         let rx = typeof r.x === "number" ? r.x : -6.5 + (i % 6) * 2.3;
         const rz = typeof r.z === "number" ? r.z : -9 - Math.floor(i / 6) * 2.4;
         const ry = typeof r.yaw === "number" ? r.yaw : 0;
-        // Фаза up: гость едет на кресле подъёмника — подтягиваем к линии
-        // каната (x = 1.6), поднимаем на высоту кресла, разворачиваем лицом
-        // к подножию и гасим покачивание.
+        // Фаза up: гость стоит на снегу и держит жердь одноместной шайбы —
+        // подтягиваем к линии каната (x ≈ 1.35), разворачиваем лицом к
+        // подножию и гасим покачивание (SYNC.md: шайба, не кресло).
         const riding = ph === "up";
-        if (riding) rx = 1.6 + (rx - 1.6) * 0.3;
-        fig.position.set(rx, riding ? 2.82 : 0, rz);
+        if (riding) rx = 1.35 + (rx - 1.35) * 0.3;
+        fig.position.set(rx, 0, rz);
         fig.rotation.y = ry + (riding ? Math.PI : 0);
+        if (fig.userData.tow) fig.userData.tow.visible = riding;
         // Фаза down: лёгкий наклон вниз по склону.
         fig.rotation.x = ph === "down" ? 0.12 : 0;
         fig.rotation.z = Math.sin(clock.t * 2.2 + fig.userData.seed) * (riding ? 0.012 : 0.035);
@@ -751,17 +765,14 @@
         );
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
-      // Подъёмник «Верёвка»: кресла крутятся по канату, только когда механика
-      // шлёт opts.liftRunning; иначе подъёмник стоит (SYNC.md «Обучение»).
+      // Стартовый подъёмник — одноместная шайба: диски едут по канату, только
+      // когда механика шлёт opts.liftRunning; иначе стоит (SYNC.md «Обучение»).
       const liftOn = opts.liftRunning === true;
-      for (let li = 0; li < liftChairs.length; li++) {
-        const ch = liftChairs[li];
+      for (let li = 0; li < liftPlatters.length; li++) {
+        const pl = liftPlatters[li];
         if (liftOn) {
-          ch.position.z -= 1.1 * 0.016;
-          if (ch.position.z < -26.2) ch.position.z = -7.8;
-          ch.rotation.x = Math.sin(clock.t * 1.4 + li * 1.1) * 0.03;
-        } else {
-          ch.rotation.x *= 0.95;
+          pl.position.z -= 1.1 * 0.016;
+          if (pl.position.z < -26.2) pl.position.z = -7.8;
         }
       }
       renderer.render(scene, camera);
@@ -969,24 +980,25 @@
     }
 
     function tower(group, x, z) {
-      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.6, 0.16), mat(0x4d5968, { metalness: 0.35, roughness: 0.45 }));
-      pole.position.set(x, 1.8, z);
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), mat(0x4d5968, { metalness: 0.35, roughness: 0.45 }));
+      pole.position.set(x, 1.3, z);
       pole.userData.kind = "lift";
       group.add(pole);
       const arm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.08), mat(0x2a3138, { metalness: 0.4 }));
-      arm.position.set(x, 3.45, z);
+      arm.position.set(x, 2.15, z);
       group.add(arm);
     }
 
-    function chair(group, x, z) {
+    // Одноместная шайба: шест от каната (y≈2.15) вниз к диску на высоте бедра.
+    function platter(group, x, z) {
       const g = new THREE.Group();
       g.position.set(x, 0, z);
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, 0.28), mat(0xe23e57, { roughness: 0.45 }));
-      seat.position.set(-0.35, 2.85, 0);
-      const hanger = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.5, 0.04), mat(0x2a3138, { metalness: 0.4 }));
-      hanger.position.set(-0.15, 3.15, 0);
-      seat.userData.kind = "lift";
-      g.add(seat, hanger);
+      const hanger = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.2, 0.035), mat(0x2a3138, { metalness: 0.4 }));
+      hanger.position.set(-0.25, 1.55, 0);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.035, 14), mat(0xe8b23a, { roughness: 0.5 }));
+      disc.position.set(-0.25, 0.95, 0);
+      hanger.userData.kind = "lift";
+      g.add(hanger, disc);
       group.add(g);
       return g;
     }
