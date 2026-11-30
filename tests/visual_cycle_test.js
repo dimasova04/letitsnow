@@ -59,7 +59,7 @@ test('lower first tower has a short hanger and a smooth cable rise', () => {
 test('downhill serpentine stays inside the cleared strip', () => {
   let min = Infinity;
   let max = -Infinity;
-  for (let z = -110; z <= -52; z += 1) {
+  for (let z = -85; z <= -27; z += 1) {
     const x = serpentineX(15.9, z, 0, 2.2);
     assert.ok(x >= 15.15 - 1e-9 && x <= 16.65 + 1e-9);
     min = Math.min(min, x);
@@ -69,13 +69,13 @@ test('downhill serpentine stays inside the cleared strip', () => {
 });
 
 test('guests enter the left lift line and never circle back with carriers', () => {
-  assert.equal(liftGuestX(15.9, -50), 15.9);
-  assert.equal(liftGuestX(15.9, -54), 17.4);
-  assert.equal(liftGuestX(15.9, -110), 17.4);
-  assert.equal(liftTowVisible('up', -50), false);
-  assert.equal(liftTowVisible('up', -54), true);
-  assert.equal(liftTowVisible('up', -110), true);
-  assert.equal(liftTowVisible('up', -112), false);
+  assert.equal(liftGuestX(15.9, -25), 15.9);
+  assert.equal(liftGuestX(15.9, -29), 17.4);
+  assert.equal(liftGuestX(15.9, -85), 17.4);
+  assert.equal(liftTowVisible('up', -25), false);
+  assert.equal(liftTowVisible('up', -29), true);
+  assert.equal(liftTowVisible('up', -85), true);
+  assert.equal(liftTowVisible('up', -87), false);
   assert.equal(liftTowVisible('down', -70), false);
 });
 

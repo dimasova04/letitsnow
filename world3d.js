@@ -59,11 +59,11 @@
     return baseX + Math.sin(z * 0.22 + (seed || 0)) * amplitude;
   }
   function liftGuestX(baseX, z) {
-    const entry = clamp01((-z - 52) / 2);
+    const entry = clamp01((-z - 27) / 2);
     return baseX + (17.4 - baseX) * entry;
   }
   function liftTowVisible(phase, z) {
-    return phase === "up" && z <= -52 && z >= -110;
+    return phase === "up" && z <= -27 && z >= -85;
   }
   function stockCounts(values) {
     if (!Array.isArray(values) || values.length < 5) return null;
@@ -137,7 +137,7 @@
     sun.shadow.camera.top = 12;
     sun.shadow.camera.bottom = -12;
     scene.add(sun);
-    const hemi = new THREE.HemisphereLight(0xd7eeff, 0xc4a574, 1.15);
+    const hemi = new THREE.HemisphereLight(0xd7eeff, 0xd5e0ea, 1.15);
     scene.add(hemi);
 
     const lampA = new THREE.PointLight(0xffb15a, 46, 9, 2);
@@ -149,8 +149,8 @@
 
     // Day cycle: mechanics sends opts.dayT (0..1 of the open day, see
     // SYNC.md); groom phase is dawn. Sun, lamps, sky and fog follow it.
-    const skyDay = 0x8ecaf0, skyLow = 0xf6b37a;
-    const fogDay = 0xc5e4f6, fogLow = 0xf0c39a;
+    const skyDay = 0x8ecaf0, skyLow = 0x8ecaf0;
+    const fogDay = 0xc5e4f6, fogLow = 0xc5e4f6;
     const sunNoon = 0xfff6e4, sunWarm = 0xffb37a;
     const colA = new THREE.Color(), colB = new THREE.Color();
     const nightSky = new THREE.Group();
@@ -867,21 +867,12 @@
         function () { done(null); }
       );
     }
-    const hillShift = new THREE.Vector3(0, -0.35, -40);
+    const hillShift = new THREE.Vector3(0, -0.35, -15);
     loadResort("terrain.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
       terrainModel = model;
       scene.add(model);
-      // Same prepared hill, set beside the run. The piste copy stays.
-      // Left spans x −56…−28, right spans x 32…60: outside the yard,
-      // the snowmobile and the yellow lane (x 14.4…17.4).
-      const leftHill = model.clone(true);
-      leftHill.position.set(-42, hillShift.y, hillShift.z);
-      scene.add(leftHill);
-      const rightHill = model.clone(true);
-      rightHill.position.set(46, hillShift.y, hillShift.z);
-      scene.add(rightHill);
       fallbackPeaks.visible = false;
       camera.far = 360;
       camera.updateProjectionMatrix();
@@ -1505,7 +1496,7 @@
         if (sk.userData.p >= 1) sk.userData.p = 0;
         const p = sk.userData.p;
         const sx = sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 0.25;
-        const sz = -110 + p * 58; // жёлтая полоса: z −110 … −52
+        const sz = -85 + p * 58; // жёлтая полоса: z −85 … −27
         sk.position.set(sx, snowY(sx, sz), sz);
         sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
@@ -1923,7 +1914,7 @@
     }
 
     function snowY(x, z) {
-      const by = -z - 40;
+      const by = -z - 15;
       if (by <= 0.4) return 0;
       const t = Math.max(0, Math.min(1, by / 90));
       let base = 14 * t * t * (3 - 2 * t);

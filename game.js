@@ -64,10 +64,10 @@
     board3: "Жёсткая доска для скорости.",
   };
   let cart = [];
-  const LIFT_POS = { x: 18, z: -40 };
+  const LIFT_POS = { x: 18, z: -15 };
   // The hill stays wide. The yellow guide is only the snow to groom now.
-  const SLOPE_RECT = { x0: -14, x1: 22, z0: -118, z1: -44 };
-  const GUIDE = { x0: 14.4, x1: 17.4, z0: -118, z1: -44 };
+  const SLOPE_RECT = { x0: -14, x1: 22, z0: -93, z1: -19 };
+  const GUIDE = { x0: 14.4, x1: 17.4, z0: -93, z1: -19 };
   function spawnCam() {
     if (state.intro && !state.intro.done) {
       return { x: PARK.x + 1.35, y: EYE, z: PARK.z, yaw: Math.PI / 2, pitch: -0.04 };
@@ -220,7 +220,7 @@
     return false;
   }
   function groundY(x, z) {
-    const by = -z - 40;
+    const by = -z - 15;
     if (by <= 0.4) return 0;
     const t = Math.max(0, Math.min(1, by / 90));
     let base = 14 * t * t * (3 - 2 * t);
