@@ -142,7 +142,7 @@
       shop: false,
       bought: false,
       letter: false,
-      msg: "Перед вами письмо от деда. Нажмите E и прочитайте его.",
+      msg: "Перед вами письмо от вашего дедушки. Нажмите E и прочитайте его.",
     };
     s.intro.started = true;
     return s;
@@ -1028,7 +1028,7 @@
   function nextPrompt() {
     const step = introStep();
     const need = R.TUTORIAL_NEED;
-    if (step === "letter") return "Перед вами письмо от деда. Нажмите E и прочитайте его.";
+    if (step === "letter") return "Перед вами письмо от вашего дедушки. Нажмите E и прочитайте его.";
     if (step === "walk") return "Снегоход стоит слева от магазина, на снегу у гаража. Подойдите к нему вплотную.";
     if (step === "sit") return "Вы у снегохода. Нажмите E, чтобы сесть за руль.";
     if (step === "blade") return "Вы за рулём. Нажмите F и опустите ковш. Без ковша полоса не остаётся.";
