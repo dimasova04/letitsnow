@@ -96,7 +96,6 @@
   const held = {};
   let briefSig = "";
   let promptsHidden = false;
-  if (state.intro && state.intro.seated && !state.intro.done) driving = true;
   let tabletOpen = false;
   let tabletTab = "shop";
   let spot = null;
@@ -142,11 +141,10 @@
       groomed: false,
       shop: false,
       bought: false,
-      letter: true,
-      msg: "F — опустить ковш.",
+      letter: false,
+      msg: "Перед вами письмо от деда. Нажмите E и прочитайте его.",
     };
     s.intro.started = true;
-    s.intro.seated = true;
     return s;
   }
   function loadState() {
@@ -168,13 +166,40 @@
       next.intro.letter = true;
       next.intro.started = true;
     }
-    if (next.intro && !next.intro.done && !next.intro.groomed) {
-      next.intro.letter = true;
-      next.intro.started = true;
-      next.intro.left = true;
-      next.intro.seated = true;
-    }
     return next;
+  }
+  function hasSave() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SAVE) || "null");
+      return !!(raw && raw.pairs && raw.staff && raw.phase);
+    } catch (e) {
+      return false;
+    }
+  }
+  function paintContinue() {
+    const btn = document.getElementById("launch-continue");
+    if (btn) btn.hidden = false;
+  }
+  function freshMorning() {
+    localStorage.removeItem(SAVE);
+    state = setupIntro(R.freshState());
+    R.ensureModel(state);
+    driving = false;
+    bladeDown = false;
+    strips = [];
+    doorsOpen = false;
+    cart = [];
+    promptsHidden = false;
+    const born = spawnCam();
+    cam.x = born.x;
+    cam.z = born.z;
+    cam.yaw = born.yaw;
+    cam.pitch = born.pitch;
+    drivePose.x = PARK.x;
+    drivePose.z = PARK.z;
+    drivePose.yaw = PARK.yaw;
+    buckets.length = 0;
+    persist();
   }
   function introOn() { return !!(state.intro && !state.intro.done); }
   function nearMachine() {
@@ -1992,23 +2017,13 @@
     }
     briefSig = "";
     hudSig = "";
+    paintContinue();
     paintBrief();
     paintHud();
   }
 
   function beginPlay() {
     if (playing) return;
-    if (state.intro && !state.intro.done && !state.intro.groomed && !driving) {
-      driving = true;
-      bladeDown = false;
-      driveOrbit = 0;
-      drivePitch = 0;
-      state.intro.letter = true;
-      state.intro.started = true;
-      state.intro.left = true;
-      state.intro.seated = true;
-      state.intro.msg = "F — опустить ковш.";
-    }
     playing = true;
     take(R.parkCounter(state));
     if (!(state.spawnIn > 8)) state.spawnIn = 8;
@@ -2240,7 +2255,13 @@
 
   document.body.addEventListener("click", function (e) {
     const t = e.target;
-    if (t.id === "launch-start") { beginPlay(); return; }
+    if (t.id === "launch-continue") { beginPlay(); return; }
+    if (t.id === "launch-start") {
+      if (hasSave() && !window.confirm("Начать заново? Прогресс сотрётся.")) return;
+      if (hasSave()) freshMorning();
+      beginPlay();
+      return;
+    }
     if (t.id === "launch-settings") {
       document.getElementById("launch-home").hidden = true;
       document.getElementById("launch-settings-panel").hidden = false;
@@ -2296,25 +2317,7 @@
     }
     if (t.id === "reset") {
       if (window.confirm("Начать заново? Прогресс сотрётся.")) {
-        localStorage.removeItem(SAVE);
-        state = setupIntro(R.freshState());
-        R.ensureModel(state);
-        driving = false;
-        bladeDown = false;
-        strips = [];
-        doorsOpen = false;
-        cart = [];
-        promptsHidden = false;
-        const born = spawnCam();
-        cam.x = born.x;
-        cam.z = born.z;
-        cam.yaw = born.yaw;
-        cam.pitch = born.pitch;
-        drivePose.x = PARK.x;
-        drivePose.z = PARK.z;
-        drivePose.yaw = PARK.yaw;
-        buckets.length = 0;
-        persist();
+        freshMorning();
         showMainMenu();
       }
     }
@@ -2461,6 +2464,7 @@
       if (/music|sfx/.test(pair[0]) && window.SnowAudio) window.SnowAudio.start();
     });
   });
+  paintContinue();
   if (!auto && window.SnowAudio) window.SnowAudio.menu(true);
   const launchEl = document.getElementById("launch");
   if (launchEl) launchEl.addEventListener("pointerdown", function () {

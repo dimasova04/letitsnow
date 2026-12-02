@@ -755,9 +755,9 @@ body:has(#launch:not([hidden])) #letter-hold {
   z-index: 3;
   display: flex;
   align-items: flex-start;
-  padding: 8vh 72px 168px;
+  padding: 22px 72px 168px;
 }
-.menu-col { width: min(560px, 100%); }
+.menu-col { width: min(560px, 100%); padding-top: 0; }
 .menu-kicker {
   margin: 0 0 10px;
   letter-spacing: 0.22em;
@@ -767,8 +767,8 @@ body:has(#launch:not([hidden])) #letter-hold {
   font-weight: 700;
 }
 .menu-title {
-  margin: 0 0 14px;
-  font-size: clamp(96px, 13vw, 156px);
+  margin: 0 0 18px;
+  font-size: clamp(84px, 11vw, 128px);
   line-height: 0.84;
   letter-spacing: -0.045em;
   font-weight: 800;
@@ -776,9 +776,10 @@ body:has(#launch:not([hidden])) #letter-hold {
   text-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
 .menu-title-sm { font-size: 56px; margin-bottom: 18px; }
+.menu-btn[hidden] { display: none !important; }
 .launch-lead {
   max-width: 16em;
-  margin: 0 0 26px;
+  margin: 8px 0 0;
   color: #fff;
   font-size: 22px;
   font-weight: 650;
