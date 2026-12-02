@@ -210,6 +210,10 @@ canvas {
   background: rgba(16, 12, 14, 0.94);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
 }
+#brief.coach:not([hidden]) ~ #banner,
+#brief.coach:not([hidden]) ~ #computer-prompt,
+#brief.coach:not([hidden]) ~ #door-prompt,
+#brief.coach:not([hidden]) ~ #lift-prompt { display: none !important; }
 #brief.coach #brief-msg { font-size: 22px; line-height: 1.35; font-weight: 700; }
 #brief.coach #brief-steps { font-size: 14px; }
 #brief-msg { margin: 0 0 4px; color: #fff6ea; font-size: 16px; }

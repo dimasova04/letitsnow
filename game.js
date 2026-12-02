@@ -142,10 +142,11 @@
       groomed: false,
       shop: false,
       bought: false,
-      letter: false,
-      msg: "Нажмите E, чтобы открыть письмо.",
+      letter: true,
+      msg: "F — опустить ковш.",
     };
     s.intro.started = true;
+    s.intro.seated = true;
     return s;
   }
   function loadState() {
@@ -166,6 +167,12 @@
       next.intro.groomed = true;
       next.intro.letter = true;
       next.intro.started = true;
+    }
+    if (next.intro && !next.intro.done && !next.intro.groomed) {
+      next.intro.letter = true;
+      next.intro.started = true;
+      next.intro.left = true;
+      next.intro.seated = true;
     }
     return next;
   }
@@ -1187,6 +1194,23 @@
     const look = world && world.gaze && !tabletOpen && !driving ? world.gaze() : null;
     const lookKind = look && look.kind ? look.kind : "";
     paintDayClock();
+    if (introOn()) {
+      if (els.computerPrompt) els.computerPrompt.hidden = true;
+      if (els.doorPrompt) els.doorPrompt.hidden = true;
+      if (els.liftPrompt) els.liftPrompt.hidden = true;
+      if (els.bannerBox) els.bannerBox.hidden = true;
+      paintBrief();
+      paintGuestBubble(guest);
+      if (sig === hudSig) return;
+      hudSig = sig;
+      const partNameIntro = { morning: "утро", day: "день", evening: "вечер", night: "ночь" };
+      const partIntro = partNameIntro[R.dayPart(state)] || "утро";
+      els.line.textContent = v.resort.name + " · день " + state.day + " · " + partIntro + " · готовим склон";
+      els.goal.textContent = "";
+      paintWalk();
+      paintSpot();
+      return;
+    }
     if (els.computerPrompt) {
       const story = morningHint();
       const night = state.phase === "open" && R.dayPart(state) === "night";
@@ -1974,6 +1998,17 @@
 
   function beginPlay() {
     if (playing) return;
+    if (state.intro && !state.intro.done && !state.intro.groomed && !driving) {
+      driving = true;
+      bladeDown = false;
+      driveOrbit = 0;
+      drivePitch = 0;
+      state.intro.letter = true;
+      state.intro.started = true;
+      state.intro.left = true;
+      state.intro.seated = true;
+      state.intro.msg = "F — опустить ковш.";
+    }
     playing = true;
     take(R.parkCounter(state));
     if (!(state.spawnIn > 8)) state.spawnIn = 8;
