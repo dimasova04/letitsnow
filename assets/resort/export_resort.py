@@ -2,7 +2,7 @@
 import bpy
 import os
 
-OUT = "/Users/dimasova/Desktop/game let/letitsnow/assets/resort"
+OUT = os.environ.get("RESORT_OUT", "/Users/dimasova/Desktop/game let/letitsnow/assets/resort")
 os.makedirs(OUT, exist_ok=True)
 exported = []
 

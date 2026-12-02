@@ -4,7 +4,7 @@
 import bpy, math, os
 import mathutils
 
-OUT = "/Users/dimasova/Desktop/game let/letitsnow/assets/machines"
+OUT = os.environ.get("MACHINES_OUT", "/Users/dimasova/Desktop/game let/letitsnow/assets/machines")
 os.makedirs(OUT, exist_ok=True)
 
 bpy.ops.object.select_all(action='SELECT')
@@ -51,7 +51,9 @@ def box(name, loc, scale, mat, parent=None, bevel=0.02, rot=None):
     o = bpy.context.object
     o.name = name
     o.scale = scale
-    bpy.ops.object.transform_apply(scale=True)
+    # Только scale: location/rotation не запекаем, иначе rot потом крутит
+    # деталь вокруг мирового нуля, а не вокруг собственной оси.
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     if rot:
         o.rotation_euler = rot
     if bevel:
@@ -198,35 +200,70 @@ def black_or(m):
     return m
 
 # ---------------- machine 0: old snowmobile ----------------
-def sled_old(root):
-    # Hull + wedge hood
-    box("hull", (0, 0.35, 0.5), (0.62, 1.5, 0.3), paintOrange, root, 0.05)
-    verts = [
-        (-0.3, -1.15, 0.42), (0.3, -1.15, 0.42), (0.3, -0.3, 0.42), (-0.3, -0.3, 0.42),
-        (-0.26, -1.05, 0.62), (0.26, -1.05, 0.62), (0.3, -0.3, 0.85), (-0.3, -0.3, 0.85),
-    ]
-    mesh_obj("hood", verts, [(0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7)], paintOrange, root)
-    box("hood_stripe", (0, -0.68, 0.745), (0.14, 0.5, 0.015), stripeWhite, root, 0.005, (-0.26, 0, 0))
-    # Seat and back
-    box("seat", (0, 0.35, 0.7), (0.42, 0.75, 0.14), seatMat, root, 0.06)
-    box("seat_back", (0, 0.72, 0.82), (0.4, 0.12, 0.24), seatMat, root, 0.05)
-    # Handlebar with grips
-    cyl("bar_post", (0, -0.2, 0.95), 0.025, 0.3, steelDark, root, (0.3, 0, 0))
-    cyl("bar", (0, -0.26, 1.08), 0.022, 0.5, steelDark, root, (0, math.pi / 2, 0))
+def sled_old(root, with_blade=False):
+    # Кузов: туннель, боковины, подножки. Префиксы hull*/hood*/ski* сохранены:
+    # sled_drag перекрашивает именно их в красный для machine_1.
+    box("hull", (0, 0.3, 0.5), (0.62, 1.6, 0.3), paintOrange, root, 0.05)
+    box("hull_tunnel", (0, 0.72, 0.68), (0.44, 0.85, 0.2), paintOrange, root, 0.04)
     for s in (-1, 1):
-        cyl("grip", (s * 0.22, -0.26, 1.08), 0.03, 0.1, rubber, root, (0, math.pi / 2, 0))
-    # Windshield
-    box("windshield", (0, -0.44, 0.98), (0.44, 0.02, 0.3), glass, root, 0.01, (-0.5, 0, 0))
-    lights_pair("lamp", -1.12, 0.55, 0.3, root)
-    # Rear track + front suspension skis
-    track_loop("track", 0, 0.55, 1.1, 0.4, root, 0.2)
+        box("hull_side", (s * 0.30, 0.25, 0.58), (0.06, 1.5, 0.22), paintOrange, root, 0.02)
+        box("foot_board", (s * 0.40, 0.1, 0.40), (0.15, 1.15, 0.045), steelDark, root, 0.01)
+        for i in range(4):
+            box("foot_grip", (s * 0.40, -0.35 + i * 0.3, 0.43), (0.13, 0.03, 0.02), rubberPad, root, 0.004)
+    # Капот: клиновидный нос, воздухозаборник, фара с рамкой
+    verts = [
+        (-0.28, -1.2, 0.40), (0.28, -1.2, 0.40), (0.30, -0.3, 0.42), (-0.30, -0.3, 0.42),
+        (-0.24, -1.05, 0.66), (0.24, -1.05, 0.66), (0.28, -0.3, 0.85), (-0.28, -0.3, 0.85),
+    ]
+    hood = mesh_obj("hood", verts, [(0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7)], paintOrange, root)
+    bev = hood.modifiers.new("Bevel", "BEVEL")
+    bev.width = 0.03
+    bev.segments = 2
+    box("hood_stripe", (0, -0.68, 0.745), (0.14, 0.5, 0.015), stripeWhite, root, 0.005, (-0.30, 0, 0))
+    box("grille_vent", (0, -0.52, 0.82), (0.2, 0.28, 0.02), steelDark, root, 0.006, (-0.1, 0, 0))
+    box("headlight_rim", (0, -1.175, 0.55), (0.38, 0.05, 0.14), steelDark, root, 0.02)
+    box("headlight", (0, -1.19, 0.55), (0.33, 0.05, 0.10), lampWhite, root, 0.02)
+    # Зад: багажник, фонарь, снеговой фартук
+    box("rack", (0, 1.12, 0.84), (0.44, 0.32, 0.035), steelDark, root, 0.008)
+    box("tail_light", (0, 1.18, 0.62), (0.24, 0.04, 0.08), lampRed, root, 0.015)
+    box("snow_flap", (0, 1.32, 0.26), (0.36, 0.03, 0.3), rubber, root, 0.01, (0.35, 0, 0))
+    # Сиденье двухъярусное
+    box("seat", (0, 0.28, 0.74), (0.42, 0.72, 0.16), seatMat, root, 0.06)
+    box("seat_rear", (0, 0.84, 0.80), (0.40, 0.36, 0.14), seatMat, root, 0.05)
+    box("seat_back", (0, 1.02, 0.92), (0.4, 0.1, 0.22), seatMat, root, 0.045)
+    # Руль: стойка, приборка, грипсы, зеркала, тормозная ручка
+    cyl("bar_post", (0, -0.18, 0.95), 0.025, 0.3, steelDark, root, (0.3, 0, 0))
+    box("dash", (0, -0.24, 1.02), (0.24, 0.14, 0.08), steelDark, root, 0.02, (0.3, 0, 0))
+    box("dash_screen", (0, -0.28, 1.07), (0.14, 0.06, 0.03), glass, root, 0.008, (0.3, 0, 0))
+    cyl("bar", (0, -0.3, 1.10), 0.022, 0.56, steelDark, root, (0, math.pi / 2, 0))
+    for s in (-1, 1):
+        cyl("grip", (s * 0.25, -0.3, 1.10), 0.03, 0.12, rubber, root, (0, math.pi / 2, 0))
+        cyl("mirror_stalk", (s * 0.24, -0.32, 1.18), 0.012, 0.12, steelDark, root, (0, 0, s * 0.3))
+        box("mirror", (s * 0.28, -0.32, 1.25), (0.1, 0.02, 0.07), steelDark, root, 0.012)
+    box("brake", (0.22, -0.335, 1.07), (0.02, 0.1, 0.02), steel, root, 0.004, (0.4, 0, 0))
+    # Двухсекционное ветровое стекло
+    box("windshield", (0, -0.46, 1.0), (0.46, 0.02, 0.24), glass, root, 0.01, (-0.55, 0, 0))
+    box("windshield_top", (0, -0.52, 1.19), (0.4, 0.02, 0.16), glass, root, 0.01, (-0.35, 0, 0))
+    # Гусеница + передняя подвеска на лыжах
+    track_loop("track", 0, 0.55, 1.15, 0.42, root, 0.2)
     for s in (-1, 1):
         box("a_arm", (s * 0.26, -0.6, 0.3), (0.04, 0.5, 0.05), steelDark, root, 0.01, (0.25, 0, s * 0.2))
         cyl("shock", (s * 0.28, -0.7, 0.35), 0.025, 0.3, chrome, root, (0.4, 0, 0))
+        cyl("spindle", (s * 0.34, -0.72, 0.18), 0.02, 0.22, steelDark, root, (0.15, 0, 0))
         box("ski", (s * 0.34, -0.75, 0.08), (0.13, 1.3, 0.035), paintOrange, root, 0.015)
         box("ski_tip", (s * 0.34, -1.42, 0.14), (0.13, 0.18, 0.03), paintOrange, root, 0.01, (-0.5, 0, 0))
         box("ski_keel", (s * 0.34, -0.75, 0.045), (0.03, 1.1, 0.03), steel, root, 0.005)
-    exhaust("exhaust", (0.24, 0.6, 0.62), root)
+        cyl("ski_handle", (s * 0.34, -1.45, 0.22), 0.015, 0.14, steelDark, root, (0.5, 0, 0))
+    exhaust("exhaust", (0.24, 0.75, 0.6), root)
+    if with_blade:
+        # Отвал как у ратраков, уменьшенный под снегоход. Узлы blade* подхватывает
+        # makeWorkPivot в world3d.js: drive.bladeDown крутит их на -0.4 рад.
+        curved_blade("blade", -1.62, 0.12, 1.15, 0.42, paintRed, root)
+        for s in (-1, 1):
+            box("blade_mount", (s * 0.2, -1.05, 0.32), (0.06, 0.7, 0.06), steelDark, root, 0.01, (0.35, 0, 0))
+
+def build_machine0(root):
+    sled_old(root, with_blade=True)
 
 # ---------------- machine 1: snowmobile + drag ----------------
 def sled_drag(root):
@@ -287,7 +324,7 @@ def groomer_modern(root):
 def groomer_pro(root):
     groomer(root, 3.5, 2.05, 1.05, 2.8, paintYellow, pro=True)
 
-builders = [sled_old, sled_drag, groomer_compact, groomer_modern, groomer_pro]
+builders = [build_machine0, sled_drag, groomer_compact, groomer_modern, groomer_pro]
 for i, fn in enumerate(builders):
     coll = bpy.data.collections.new("machine_%d" % i)
     bpy.context.scene.collection.children.link(coll)

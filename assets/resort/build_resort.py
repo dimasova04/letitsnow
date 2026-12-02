@@ -5,7 +5,7 @@
 import bpy, math, os, random
 import mathutils
 
-OUT = "/Users/dimasova/Desktop/game let/letitsnow/assets/resort"
+OUT = os.environ.get("RESORT_OUT", "/Users/dimasova/Desktop/game let/letitsnow/assets/resort")
 os.makedirs(OUT, exist_ok=True)
 random.seed(7)
 
@@ -698,6 +698,12 @@ def build_rest_room(bed_asset, computer_asset, cabinet_asset):
 
 # ---------- character ----------
 def build_character():
+    # Контракт с игрой (world3d.js), ломать нельзя:
+    # - посадка водителя sitOnSeat двигает узлы leg/boot/arm/glove (+ ".001" = правая
+    #   сторона): каждая конечность — ОДНА сетка, геометрия центрирована на origin
+    #   и вытянута вдоль локальной Z;
+    # - перекраска райдеров ищет материалы M_Suit/M_Helmet и имена ^(torso|arm)/^helmet;
+    # - рост 1.70 м, подошвы на z=0 — запекается в конце, как раньше.
     coll, root = new_coll("character", 232)
     before = set(bpy.data.objects)
     suit = M("M_Suit", (0.75, 0.3, 0.12), 0.7)
@@ -705,15 +711,86 @@ def build_character():
     skin = M("M_Skin", (0.85, 0.62, 0.5), 0.6)
     helmet = M("M_Helmet", (0.9, 0.9, 0.92), 0.35)
     goggles = M("M_Goggles", (0.1, 0.2, 0.3), 0.15, 0.5)
-    sphere("head", (0, 0, 1.62), (0.13, 0.13, 0.15), skin, root)
-    sphere("helmet", (0, 0.02, 1.68), (0.15, 0.15, 0.14), helmet, root)
-    box("goggles", (0, -0.11, 1.63), (0.22, 0.06, 0.07), goggles, root, 0.02)
-    sphere("torso", (0, 0, 1.12), (0.22, 0.15, 0.32), suit, root)
+    trim = M("M_SuitTrim", (0.16, 0.17, 0.2), 0.6)
+
+    def smooth(o):
+        for p in o.data.polygons:
+            p.use_smooth = True
+        return o
+
+    def apply_mods(o):
+        bpy.ops.object.select_all(action='DESELECT')
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        for m in list(o.modifiers):
+            bpy.ops.object.modifier_apply(modifier=m.name)
+        return o
+
+    def join_into(main, parts):
+        for p in [main] + parts:
+            apply_mods(p)
+        bpy.ops.object.select_all(action='DESELECT')
+        for p in parts:
+            p.select_set(True)
+        main.select_set(True)
+        bpy.context.view_layer.objects.active = main
+        bpy.ops.object.join()
+        return main
+
+    # --- голова и шлем (лицо смотрит на −Y) ---
+    smooth(sphere("head", (0, -0.004, 1.525), (0.115, 0.112, 0.124), skin, root))
+    box("nose", (0, -0.112, 1.515), (0.034, 0.03, 0.045), skin, root, 0.012)
+    smooth(sphere("helmet", (0, 0.008, 1.60), (0.132, 0.132, 0.115), helmet, root))
+    box("helmet_brim", (0, -0.125, 1.63), (0.17, 0.085, 0.018), helmet, root, 0.008, (-0.12, 0, 0))
     for s in (-1, 1):
-        cyl("arm", (s * 0.28, 0, 1.1), 0.07, 0.55, suit, root, (0, s * 0.25, 0))
-        sphere("glove", (s * 0.34, 0, 0.85), (0.07, 0.07, 0.08), skiBlack, root)
-        cyl("leg", (s * 0.11, 0, 0.55), 0.085, 0.75, pants, root)
-        box("boot", (s * 0.11, -0.05, 0.14), (0.16, 0.3, 0.16), skiBlack, root, 0.04)
+        smooth(sphere("helmet_ear", (s * 0.126, 0.0, 1.545), (0.032, 0.03, 0.04), helmet, root))
+    box("goggles", (0, -0.112, 1.55), (0.215, 0.055, 0.08), goggles, root, 0.02)
+    box("goggle_strap", (0, 0.005, 1.56), (0.265, 0.255, 0.028), trim, root, 0.008)
+
+    # --- торс: куртка с плечами, воротником, молнией и кромкой ---
+    torso = cone("torso", (0, 0, 1.14), 0.185, 0.225, 0.52, suit, root, verts=16)
+    torso.scale.y = 0.78
+    bpy.ops.object.transform_apply(scale=True)
+    smooth(torso)
+    shoulder = smooth(sphere("torso_shoulder", (0, 0.005, 1.375), (0.20, 0.155, 0.095), suit, root))
+    join_into(torso, [shoulder])
+    box("zipper", (0, -0.152, 1.16), (0.022, 0.025, 0.44), trim, root, 0.006)
+    smooth(cone("collar", (0, 0, 1.42), 0.225, 0.21, 0.06, trim, root, verts=16))
+    box("hem", (0, 0, 0.90), (0.38, 0.29, 0.06), trim, root, 0.02)
+
+    # --- рюкзак: статичный узел на спине (+Y), sitOnSeat его не трогает ---
+    box("backpack", (0, 0.17, 1.12), (0.26, 0.12, 0.34), trim, root, 0.04)
+    box("backpack_pocket", (0, 0.245, 1.04), (0.18, 0.055, 0.13), suit, root, 0.02)
+    for s in (-1, 1):
+        box("backpack_strap", (s * 0.11, -0.02, 1.385), (0.05, 0.24, 0.03), trim, root, 0.01)
+
+    # --- конечности: по одной сетке, origin в центре, ось вдоль Z ---
+    for s in (-1, 1):
+        arm = cone("arm", (s * 0.235, 0.0, 1.05), 0.050, 0.068, 0.62, suit, root, verts=14)
+        arm.rotation_euler = (0, -s * 0.07, 0)
+        bpy.ops.object.transform_apply(rotation=True)
+        smooth(arm)
+        cap = smooth(sphere("arm_shoulder", (s * 0.235, 0, 1.345), (0.078, 0.075, 0.075), suit, root))
+        elb = smooth(sphere("arm_elbow", (s * 0.252, 0, 1.06), (0.058, 0.056, 0.058), suit, root))
+        join_into(arm, [cap, elb])
+
+        glove = smooth(sphere("glove", (s * 0.272, -0.005, 0.70), (0.062, 0.06, 0.075), skiBlack, root))
+        thumb = smooth(sphere("glove_thumb", (s * 0.238, -0.05, 0.70), (0.028, 0.032, 0.042), skiBlack, root))
+        join_into(glove, [thumb])
+
+        leg = cone("leg", (s * 0.10, 0, 0.51), 0.065, 0.088, 0.70, pants, root, verts=14)
+        smooth(leg)
+        knee = smooth(sphere("leg_knee", (s * 0.10, -0.01, 0.48), (0.078, 0.075, 0.07), pants, root))
+        join_into(leg, [knee])
+
+        boot = box("boot", (s * 0.10, -0.02, 0.095), (0.14, 0.25, 0.12), skiBlack, root, 0)
+        toe = smooth(sphere("boot_toe", (s * 0.10, -0.15, 0.07), (0.07, 0.085, 0.055), skiBlack, root))
+        sole = box("boot_sole", (s * 0.10, -0.03, 0.018), (0.15, 0.28, 0.035), skiBlack, root, 0)
+        join_into(boot, [toe, sole])
+        bev = boot.modifiers.new("Bevel", "BEVEL")
+        bev.width = 0.02
+        bev.segments = 2
+
     # Запекаем рост 1.7 м и ноль на подошвах в самих объектах, а не в корне:
     # экспорт нейтрализует root, поэтому дополнительный масштаб клона не нужен.
     bpy.context.view_layer.update()
@@ -861,8 +938,10 @@ def build_shaiba_line():
     queue_rail((16.6, 7), (16.6, 10))
     queue_rail((15.2, 10), (16.7, 12))
     queue_rail((16.6, 10), (18.1, 12))
-    queue_rail((16.7, 70), (15.2, 73))
-    queue_rail((18.1, 70), (16.6, 73))
+    # Выход сверху: только от левой ветви вниз по склону, проём на ось жёлтой
+    # полосы (x 15.0…16.8 на y = 66). Рельсов к y = 73 больше нет (2026-11-30).
+    queue_rail((16.2, 70), (15.0, 66))
+    queue_rail((17.4, 70), (16.8, 66))
     try:
         font = bpy.data.fonts.load("/System/Library/Fonts/Supplemental/Arial.ttf")
     except Exception:

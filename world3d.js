@@ -834,7 +834,7 @@
       (function (level) {
         if (!THREE.GLTFLoader) return; // loader не подключён — только фолбэк
         new THREE.GLTFLoader().load(
-          "assets/machines/machine_" + level + ".glb?v=20261130",
+          "assets/machines/machine_" + level + ".glb?v=20261202models",
           function (gltf) {
             const m = gltf.scene;
             // Экспорт кладёт нос на +Z. −π/2 ставит его на −X якоря, как у процедурного снегохода.
@@ -1225,7 +1225,7 @@
     function loadResort(file, done) {
       if (!THREE.GLTFLoader) return;
       new THREE.GLTFLoader().load(
-        "assets/resort/" + file,
+        "assets/resort/" + file + "?v=20261202models",
         function (gltf) { done(prepModel(gltf.scene, file)); },
         undefined,
         function () { done(null); }

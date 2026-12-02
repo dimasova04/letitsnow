@@ -6,21 +6,21 @@ elements:
   # ===== Шапка =====
   - elementId: header-bg
     elementType: shape
-    bounds: [0, 0, 794, 132]
+    bounds: [0, 0, 794, 120]
     shapeName: rect
     fill: {type: solid, color: "$ink"}
   - elementId: header-kicker
     elementType: text
-    bounds: [44, 18, 500, 14]
+    bounds: [44, 16, 520, 14]
     content:
       fontSize: 9
       color: "$amber"
-      letterSpacing: 2.5
+      letterSpacing: 1.5
       wrap: false
       text: БРАУЗЕРНАЯ 3D-ИГРА · МЕНЕДЖМЕНТ ГОРНОЛЫЖНОГО КУРОРТА
   - elementId: header-title
     elementType: text
-    bounds: [44, 36, 520, 56]
+    bounds: [44, 32, 520, 52]
     content:
       fontSize: 42
       bold: true
@@ -31,20 +31,20 @@ elements:
       text: LET IT SNOW
   - elementId: header-sub
     elementType: text
-    bounds: [44, 96, 560, 18]
+    bounds: [44, 88, 560, 18]
     content:
       fontSize: 12
       color: "#C9D6E2"
       wrap: false
-      text: Утром раскатываешь склон на снегоходе — днём открываешь прокат
+      text: Утром раскатываешь склон на снегоходе, днём работаешь в прокате
   - elementId: mvp-badge-bg
     elementType: shape
-    bounds: [636, 44, 114, 44]
+    bounds: [636, 38, 114, 44]
     shapeName: rect
     fill: {type: solid, color: "$amber"}
   - elementId: mvp-badge-text
     elementType: text
-    bounds: [636, 44, 114, 44]
+    bounds: [636, 38, 114, 44]
     content:
       fontSize: 11
       bold: true
@@ -58,186 +58,186 @@ elements:
   # ===== Хиро-кадр =====
   - elementId: hero-img
     elementType: image
-    bounds: [0, 132, 794, 250]
-    src: media/hero.jpg
+    bounds: [0, 120, 794, 250]
+    src: media/hero_slope.jpg
     fit: {mode: cover}
   - elementId: hero-cap-bg
     elementType: shape
-    bounds: [0, 354, 794, 28]
+    bounds: [0, 342, 794, 28]
     shapeName: rect
     fill: {type: solid, color: "#1B2A38D9"}
   - elementId: hero-cap
     elementType: text
-    bounds: [44, 354, 706, 28]
+    bounds: [44, 342, 706, 28]
     content:
       fontSize: 9.5
       color: "#E8EEF3"
       align: [left, middle]
       wrap: false
-      text: Курорт «Горка» на рассвете — локация собрана в собственном Blender-пайплайне и экспортирована в GLB
+      text: Склон «Горки» и стартовый подъёмник на рассвете. Рендер сцены из Blender, из неё же выгружены модели для игры
 
   # ===== MVP-заявление =====
   - elementId: mvp-rule
     elementType: shape
-    bounds: [44, 398, 4, 54]
+    bounds: [44, 382, 4, 34]
     shapeName: rect
     fill: {type: solid, color: "$amber"}
   - elementId: mvp-text
     elementType: text
-    bounds: [60, 396, 690, 58]
+    bounds: [60, 380, 690, 38]
     content:
       fontSize: 10.5
       color: "$ink"
       lineHeight: 1.5
       align: [left, middle]
       text: |
-        <p>Это <strong>играбельный MVP</strong>: день проходит целиком — утренняя раскатка, десять минут кассы (утро, день, вечер, ночь) и сон на кровати. Гость получает инвентарь и скипас в любом порядке, шайба растит места, персонал выходит на смену. Свет и модели уже свои. <strong>Дальше — анимации, звук и полировка интерфейса.</strong></p>
+        <p>Это <strong>играбельный MVP</strong>: день уже проходит целиком. Утром раскатываешь склон, потом 10 минут работает касса, затем закрываешь магазин и спишь. Свет и модели уже свои. <strong>Дальше — анимации, звук и полировка интерфейса.</strong></p>
 
   # ===== Скриншоты =====
   - elementId: shot1
     elementType: image
-    bounds: [44, 470, 227, 138]
-    src: media/gameplay.png
+    bounds: [44, 428, 227, 124]
+    src: media/slope_ingame.jpg
     fit: {mode: cover}
-    crop: {top: 0.02, bottom: 0.24}
   - elementId: shot2
     elementType: image
-    bounds: [283, 470, 227, 138]
-    src: media/interior.jpg
+    bounds: [283, 428, 227, 124]
+    src: media/rack_counters.jpg
     fit: {mode: cover}
   - elementId: shot3
     elementType: image
-    bounds: [522, 470, 228, 138]
-    src: media/lift.jpg
+    bounds: [522, 428, 228, 124]
+    src: media/lift_platter.jpg
     fit: {mode: cover}
   - elementId: shot1-cap
     elementType: text
-    bounds: [44, 612, 227, 24]
+    bounds: [44, 556, 227, 26]
     content:
       style: "$small"
-      text: Скриншот из игры — раскатка склона за рулём снегохода, шкала готовности
+      text: "Кадр из игры: склон «Горки» и нижняя станция подъёмника. Каждое утро склон нужно раскатать."
   - elementId: shot2-cap
     elementType: text
-    bounds: [283, 612, 227, 24]
+    bounds: [283, 556, 227, 26]
     content:
       style: "$small"
-      text: Интерьер проката — стойки с живыми счётчиками остатка
+      text: Стойка с лыжами в прокате. Над каждой ячейкой написано, сколько пар в ней стоит.
   - elementId: shot3-cap
     elementType: text
-    bounds: [522, 612, 228, 24]
+    bounds: [522, 556, 228, 26]
     content:
       style: "$small"
-      text: Подъёмник-шайба и выход на жёлтую полосу катания
+      text: Нижняя станция у таблички «Старт». Красный диск на штанге — это шайба подъёмника.
 
   # ===== Механика =====
   - elementId: mech-head
     elementType: text
-    bounds: [44, 652, 400, 20]
+    bounds: [44, 592, 410, 20]
     content:
       style: "$h2"
       wrap: false
       text: ЯДРО МЕХАНИКИ — УЖЕ РАБОТАЕТ
   - elementId: mech-rule
     elementType: shape
-    bounds: [44, 676, 400, 2]
+    bounds: [44, 616, 410, 2]
     shapeName: rect
     fill: {type: solid, color: "$amber"}
   - elementId: mech-list
     elementType: text
-    bounds: [44, 684, 410, 176]
+    bounds: [44, 624, 410, 230]
     content:
-      fontSize: 9.4
+      fontSize: 9.2
       color: "$ink2"
       lineHeight: 1.4
       text: |
-        <p><span style="color:$amber">■</span> <strong>Дневной цикл</strong> — утро: раскатка до 100%; касса 10 минут: утро, день, вечер, ночь; сон на кровати</p>
-        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Техника</strong> — 5 машин от снегохода до профи-ратрака и наёмный ратракчик на утреннюю смену</p>
-        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Прокат</strong> — лыжи и сноуборды 3 уровней (дни 1 / 2 / 5), 8 цветов, стойки со счётчиком</p>
-        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Гости</strong> — галочки заказа, скипас и инвентарь в любом порядке, отказ на E, возврат</p>
-        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Подъёмник</strong> — шайба до 12 мест, затем бугель, кресло, гондола и скоростной</p>
-        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Персонал</strong> — продавец, тренер, спасатель, ратракчик; заказы коробок и кубки</p>
-        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Прогрессия</strong> — шесть курортов, цели по дням: 3 / 6 / 12 / 24 / 48 / 96</p>
+        <p><span style="color:$amber">■</span> <strong>Игрок</strong> — смотришь от первого лица: сам раскатываешь склон, чинишь подъёмник и стоишь за стойкой.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>День</strong> — утром склон, потом 10 минут кассы: утро, день, вечер, ночь. После этого закрываешь магазин и спишь.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Техника</strong> — пять машин для раскатки: от старого снегохода до профи-ратрака.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Прокат</strong> — лыжи и сноуборды трёх уровней. Они открываются на 1-й, 2-й и 5-й день, пары бывают 8 цветов.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Гости</strong> — инвентарь и скипас выдаёшь в любом порядке. Если обслужить гостя нечем, отказываешь ему клавишей E.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Подъёмник</strong> — шайба, бугель, кресло, гондола и скоростной. На шайбе сначала 2 места, их можно докупить до 12.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Персонал</strong> — продавец, тренер, спасатель и ратракчик. Ратракчику платят за день, он раскатывает склон утром.</p>
+        <p style="margin-top:3px"><span style="color:$amber">■</span> <strong>Курорты</strong> — Горка, Фудзи, Сочи, Альпы, Хибины, Аспен. На каждом нужно отработать свой срок: 3, 6, 12, 24, 48 и 96 дней.</p>
 
   # ===== Цифры =====
   - elementId: num-head
     elementType: text
-    bounds: [484, 652, 266, 20]
+    bounds: [484, 592, 266, 20]
     content:
       style: "$h2"
       wrap: false
       text: ПРОЕКТ В ЦИФРАХ
   - elementId: num-rule
     elementType: shape
-    bounds: [484, 676, 266, 2]
+    bounds: [484, 616, 266, 2]
     shapeName: rect
     fill: {type: solid, color: "$amber"}
   - elementId: num1-v
     elementType: text
-    bounds: [484, 688, 126, 26]
+    bounds: [484, 628, 126, 26]
     content: {fontSize: 22, bold: true, color: "$ink", wrap: false, text: "5"}
   - elementId: num1-l
     elementType: text
-    bounds: [484, 716, 126, 24]
-    content: {style: "$small", text: машин раскатки — от снегохода до ратрака}
+    bounds: [484, 655, 126, 24]
+    content: {style: "$small", text: "машин для раскатки, от снегохода до ратрака"}
   - elementId: num2-v
     elementType: text
-    bounds: [624, 688, 126, 26]
+    bounds: [624, 628, 126, 26]
     content: {fontSize: 22, bold: true, color: "$ink", wrap: false, text: "6"}
   - elementId: num2-l
     elementType: text
-    bounds: [624, 716, 126, 24]
-    content: {style: "$small", text: типов инвентаря в прокате}
+    bounds: [624, 655, 126, 24]
+    content: {style: "$small", text: "видов инвентаря: лыжи и сноуборды трёх уровней"}
   - elementId: num3-v
     elementType: text
-    bounds: [484, 744, 126, 26]
+    bounds: [484, 686, 126, 26]
     content: {fontSize: 22, bold: true, color: "$ink", wrap: false, text: "8"}
   - elementId: num3-l
     elementType: text
-    bounds: [484, 772, 126, 24]
-    content: {style: "$small", text: цветов пар в запросах гостей}
+    bounds: [484, 713, 126, 24]
+    content: {style: "$small", text: "цветов пар, гость называет нужный цвет"}
   - elementId: num4-v
     elementType: text
-    bounds: [624, 744, 126, 26]
+    bounds: [624, 686, 126, 26]
     content: {fontSize: 22, bold: true, color: "$ink", wrap: false, text: "5"}
   - elementId: num4-l
     elementType: text
-    bounds: [624, 772, 126, 24]
-    content: {style: "$small", text: типов подъёмника, шайба растит места до 12}
+    bounds: [624, 713, 126, 24]
+    content: {style: "$small", text: "подъёмников; на шайбе от 2 до 12 мест"}
   - elementId: num5-v
     elementType: text
-    bounds: [484, 800, 126, 26]
+    bounds: [484, 744, 126, 26]
     content: {fontSize: 22, bold: true, color: "$ink", wrap: false, text: "10 мин"}
   - elementId: num5-l
     elementType: text
-    bounds: [484, 828, 126, 24]
-    content: {style: "$small", text: один игровой день кассы}
+    bounds: [484, 771, 126, 24]
+    content: {style: "$small", text: "длится один открытый день"}
   - elementId: num6-v
     elementType: text
-    bounds: [624, 800, 126, 26]
+    bounds: [624, 744, 126, 26]
     content: {fontSize: 22, bold: true, color: "$ink", wrap: false, text: "20 сек"}
   - elementId: num6-l
     elementType: text
-    bounds: [624, 828, 126, 24]
-    content: {style: "$small", text: "прокат: подъём и два спуска"}
+    bounds: [624, 771, 126, 24]
+    content: {style: "$small", text: "аренда: два подъёма и два спуска, потом возврат пары"}
 
   # ===== Конкуренты =====
   - elementId: comp-head
     elementType: text
-    bounds: [44, 880, 420, 20]
+    bounds: [44, 866, 420, 20]
     content:
       style: "$h2"
       wrap: false
       text: ЧЕМ ОТЛИЧАЕМСЯ
   - elementId: comp-rule
     elementType: shape
-    bounds: [44, 904, 420, 2]
+    bounds: [44, 890, 420, 2]
     shapeName: rect
     fill: {type: solid, color: "$amber"}
   - elementId: comp-table
     elementType: table
-    bounds: [44, 914, 420, 148]
-    columnWidths: [0.36, 0.20, 0.24, 0.20]
-    rowHeights: [0.18, 0.205, 0.205, 0.205, 0.205]
+    bounds: [44, 898, 420, 136]
+    columnWidths: [0.33, 0.20, 0.29, 0.18]
+    rowHeights: [0.17, 0.2, 0.2, 0.2, 0.23]
     style:
       cellStyle:
         fontSize: 8.6
@@ -271,67 +271,74 @@ elements:
         - {text: кликер}
         - {text: короткая}
       - - {text: Let It Snow}
-        - {text: "браузер, без установки"}
-        - {text: "от первого лица: сам раскатываешь и чинишь"}
-        - {text: день = 10 минут}
+        - {text: в браузере}
+        - {text: "от первого лица, всё делаешь сам"}
+        - {text: 10 минут}
 
   # ===== Монетизация и планы =====
   - elementId: money-head
     elementType: text
-    bounds: [500, 880, 250, 20]
+    bounds: [484, 866, 266, 20]
     content:
       style: "$h2"
       wrap: false
       text: МОНЕТИЗАЦИЯ
   - elementId: money-rule
     elementType: shape
-    bounds: [500, 904, 250, 2]
+    bounds: [484, 890, 266, 2]
     shapeName: rect
     fill: {type: solid, color: "$amber"}
   - elementId: money-list
     elementType: text
-    bounds: [500, 912, 250, 62]
+    bounds: [484, 898, 266, 58]
     content:
       fontSize: 8.8
       color: "$ink2"
       lineHeight: 1.4
       text: |
-        <p>· премиум-релиз Steam / itch.io после арт-прохода</p>
-        <p>· DLC: новые курорты — цепочка переездов уже заложена</p>
-        <p>· косметика техники и экипировки, без pay-to-win</p>
-        <p>· сейчас: бесплатный MVP для плейтестов</p>
+        <p>· платный релиз в Steam и itch.io после полировки</p>
+        <p>· DLC с новыми курортами, переезды уже есть в коде</p>
+        <p>· косметика для техники и экипировки, без pay-to-win</p>
+        <p>· сейчас — бесплатный MVP для плейтестов</p>
   - elementId: road-head
     elementType: text
-    bounds: [500, 978, 250, 16]
+    bounds: [484, 962, 266, 20]
     content:
       style: "$h2"
       wrap: false
       text: ДОРОЖНАЯ КАРТА
+  - elementId: road-rule
+    elementType: shape
+    bounds: [484, 986, 266, 2]
+    shapeName: rect
+    fill: {type: solid, color: "$amber"}
   - elementId: road-list
     elementType: text
-    bounds: [500, 996, 250, 84]
+    bounds: [484, 994, 266, 72]
     content:
       fontSize: 8.8
       color: "$ink2"
       lineHeight: 1.35
       text: |
-        <p><span style="color:$red"><strong>1. Полировка</strong></span> — анимации, звук, крупнее подсказки</p>
-        <p>2. Погода: спрос и утренняя раскатка</p>
-        <p>3. Курорты дальше Фудзи: Сочи, Альпы, Хибины, Аспен</p>
-        <p>4. Смены персонала по часам дня</p>
+        <p><span style="color:$red"><strong>1. Полировка</strong> — анимации, звук, интерфейс</span></p>
+        <p>2. Погода: влияет на спрос и утреннюю раскатку</p>
+        <p>3. Свои сцены для курортов после Горки</p>
+        <p>4. Смены персонала по времени суток</p>
         <p>5. Управление с телефона</p>
 
   # ===== Футер =====
   - elementId: footer-rule
     elementType: shape
-    bounds: [44, 1088, 706, 1]
+    bounds: [44, 1074, 706, 1]
     shapeName: rect
     fill: {type: solid, color: "$line"}
   - elementId: footer-text
     elementType: text
-    bounds: [44, 1094, 706, 16]
+    bounds: [44, 1080, 706, 30]
     content:
       fontSize: 8.5
       color: "$muted"
-      wrap: false
-      text: "Vanilla JS + Three.js · ассеты — собственный Blender-пайплайн (генераторы → GLB) · синхронизация механики и графики через контрактный SYNC.md · запуск: npm run dev · 2026"
+      lineHeight: 1.45
+      text: |
+        <p>Vanilla JS + Three.js · модели и сцены собраны в Blender и выгружены в GLB</p>
+        <p>Механика и графика сверяются по общему файлу SYNC.md · запуск: npm run dev · 2026</p>
