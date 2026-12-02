@@ -2298,8 +2298,7 @@
     const t = e.target;
     if (t.id === "launch-continue") { beginPlay(); return; }
     if (t.id === "launch-start") {
-      if (hasSave() && !window.confirm("Начать заново? Прогресс сотрётся.")) return;
-      if (hasSave()) freshMorning();
+      freshMorning();
       beginPlay();
       return;
     }
