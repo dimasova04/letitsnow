@@ -1388,8 +1388,11 @@
       });
       const host = shelf || model;
       host.add(awardRoot);
+      host.updateWorldMatrix(true, false);
+      // Узел полки в модели повёрнут, и кубки наследуют крен. Ставим их ровно по миру.
+      const upright = host.getWorldQuaternion(new THREE.Quaternion());
+      awardRoot.quaternion.copy(upright).invert();
       awardRoot.position.set(shelf ? 0 : 1.35, shelf ? 0.9 : 1.35, shelf ? 0 : 0.65);
-      awardRoot.rotation.set(0, 0, 0);
       layAwardCups();
     }
     loadResort("lift_shaiba_line.glb", function (model) {
