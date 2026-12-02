@@ -2806,8 +2806,12 @@
       return x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1;
     }
 
+    let lastFrameAt = 0;
     function frame(opts) {
-      clock.t += 0.016;
+      const nowMs = typeof performance !== "undefined" ? performance.now() : 0;
+      const dt = lastFrameAt ? Math.min(0.05, Math.max(0.001, (nowMs - lastFrameAt) / 1000)) : 0.016;
+      lastFrameAt = nowMs;
+      clock.t += dt;
       const wantFov = opts.title ? 68 : 52;
       if (Math.abs(camera.fov - wantFov) > 0.1) {
         camera.fov = wantFov;
@@ -2830,7 +2834,7 @@
         const camPitch = typeof drive.camPitch === "number" ? drive.camPitch : 0;
         look.set(drive.x + Math.sin(orbit) * 11, gy + 5.6, drive.z + Math.cos(orbit) * 11);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
-        else chasePos.lerp(look, 1 - Math.exp(-0.016 * 7));
+        else chasePos.lerp(look, 1 - Math.exp(-dt * 7));
         camera.position.copy(chasePos);
         const aim = 11;
         camera.lookAt(
@@ -3075,7 +3079,7 @@
       const liftLevel = typeof opts.lift === "number" ? Math.max(0, Math.min(4, Math.round(opts.lift))) : 0;
       if (shaibaLineModel) shaibaLineModel.visible = liftLevel === 0;
       if (chairLineModel) chairLineModel.visible = liftLevel >= 2;
-      if (liftOn && liftLevel >= 2) liftTravel += 6 * 0.016;
+      if (liftOn && liftLevel >= 2) liftTravel += 6 * dt;
       else if (!liftOn) liftTravel = 0;
       const span = 76;
       for (let ci = 0; ci < lineChairs.length; ci++) {
@@ -3091,14 +3095,14 @@
       for (let li = 0; li < liftPlatters.length; li++) {
         const pl = liftPlatters[li];
         if (liftOn) {
-          pl.position.z -= 1.1 * 0.016;
+          pl.position.z -= 1.2 * dt;
           if (pl.position.z < -26.2) pl.position.z = -7.8;
         }
       }
       if (liftLevel === 0) {
         const carrierCount = typeof opts.liftCarriers === "number" ? opts.liftCarriers : 2;
         syncShaibaCarrierCount(carrierCount);
-        if (liftOn) shaibaTravel += 1.1 * 0.016;
+        if (liftOn) shaibaTravel += 1.2 * dt;
         const loopLength = 116 + Math.PI * 1.2;
         for (let di = 0; di < shaibaDisks.length; di++) {
           const disk = shaibaDisks[di];
@@ -3117,7 +3121,7 @@
             stick.scale.y = stickLength / stick.userData.baseLength;
           }
         }
-        if (liftOn) for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 0.06;
+        if (liftOn) for (let wi = 0; wi < shaibaWheels.length; wi++) shaibaWheels[wi].rotation.y += 3.6 * dt;
       }
       if (typeof opts.groomPct === "number" && opts.groomPct >= 99) slopeReady = true;
       if (groomFullModel) groomFullModel.visible = false;
@@ -3521,6 +3525,9 @@
       const segZ = Math.max(1, Math.min(40, Math.ceil(l / 1.6)));
       const sx = typeof s.x === "number" ? s.x : 0;
       const sz = typeof s.z === "number" ? s.z : 0;
+      const stripKey = segX + ":" + segZ + ":" + w.toFixed(2) + ":" + l.toFixed(2) + ":" + sx.toFixed(2) + ":" + sz.toFixed(2);
+      if (mesh.userData.stripKey === stripKey) return;
+      mesh.userData.stripKey = stripKey;
       const same = mesh.userData.owned && mesh.userData.segX === segX && mesh.userData.segZ === segZ &&
         Math.abs(mesh.userData.w - w) < 0.02 && Math.abs(mesh.userData.l - l) < 0.02;
       if (!same) {
@@ -3546,12 +3553,9 @@
       for (let i = 0; i < pos.count; i++) {
         const lx = base[i * 2];
         const lz = base[i * 2 + 1];
-        const gy = onTerrain(sx + lx, sz + lz, snowY(sx + lx, sz + lz));
-        pos.setXYZ(i, lx, gy + 0.08, lz);
+        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.08, lz);
       }
       pos.needsUpdate = true;
-      mesh.geometry.computeVertexNormals();
-      mesh.geometry.computeBoundingSphere();
       mesh.position.set(sx, 0, sz);
       mesh.rotation.set(0, 0, 0);
       mesh.scale.set(1, 1, 1);
