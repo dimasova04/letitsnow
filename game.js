@@ -465,6 +465,7 @@
       events = R.repairOrStart(state);
     } else if (name === "autostart") events = R.buyAutostart(state);
     if (name === "order" && events.some(function (e) { return e.type === "upgrade"; })) cart = [];
+    if ((name === "order" || name === "pair") && events.some(function (e) { return e.type === "upgrade"; })) packTableBoxes();
     take(events);
     maybeFinishIntro();
     persist();
@@ -551,7 +552,7 @@
     packTableBoxes();
   }
   function packTableBoxes() {
-    const caps = { ski1: 1, board1: 1, ski2: 1, board2: 1, ski3: 1, board3: 1 };
+    const caps = { ski1: 5, board1: 5, ski2: 5, board2: 5, ski3: 5, board3: 5 };
     const groups = {};
     const kept = [];
     (state.boxes || []).forEach(function (b) {
@@ -566,7 +567,7 @@
     state.nextBox = state.nextBox || 1;
     Object.keys(groups).forEach(function (id) {
       const g = R.GEAR[id];
-      const cap = caps[id] || 1;
+      const cap = caps[id] || 5;
       const items = groups[id];
       for (let i = 0; i < items.length; i += cap) {
         const slice = items.slice(i, i + cap);
@@ -1050,7 +1051,7 @@
     if (step === "buy") {
       return "Зайдите в комнату отдыха справа от зала. Там компьютер: F открывает его. Закажите учебные лыжи и учебные сноуборды, по " + need + " пар. Сейчас сноубордов " + stockHave("board") + " из " + need + ".";
     }
-    if (step === "box") return "Заказ приехал коробками на стол слева в зале. Смотрите на коробку и нажмите F, чтобы взять её.";
+    if (step === "box") return "Заказ приехал на стол слева: пять пар в одной коробке. Смотрите на коробку и нажмите F, чтобы взять её.";
     if (step === "unpack") return "Лыжи ставьте на левую стойку, сноуборды — на правую. Подойдите к нужной стойке с коробкой и нажмите F: пара встанет в свою ячейку. Учебные — в первую.";
     if (step === "shop") return "Инвентарь на стойках. Подойдите к табличке на двери магазина и нажмите F, чтобы открыть прокат.";
     if (step === "serve") return "Гость у стойки. Над ним написано, что нужно. F на стойке берёт пару, F на госте отдаёт. Скипас — из синей пачки. Деньги заберите с кассы, тоже F. Так дважды: осталось " + (2 - (state.intro.served || 0)) + ".";
