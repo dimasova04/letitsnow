@@ -1624,9 +1624,11 @@
         g.bezierCurveTo(pts[2] * w, pts[3] * h, pts[4] * w, pts[5] * h, pts[6] * w, pts[7] * h);
         g.stroke();
       }
+      g.setLineDash([w * 0.028, w * 0.016]);
       piste("#3f9d5e", [0.6, 0.27, 0.4, 0.5, 0.52, 0.66, 0.3, 0.86]);
       piste("#3a7ac6", [0.61, 0.27, 0.62, 0.5, 0.48, 0.62, 0.55, 0.86]);
       piste("#cf4d42", [0.62, 0.27, 0.8, 0.45, 0.66, 0.62, 0.78, 0.86]);
+      g.setLineDash([]);
       g.strokeStyle = "#3a2c24";
       g.lineWidth = w * 0.006;
       g.setLineDash([w * 0.02, w * 0.014]);
@@ -1659,6 +1661,78 @@
       g.strokeStyle = "#cbb894";
       g.lineWidth = w * 0.008;
       g.strokeRect(w * 0.02, w * 0.02, w * 0.96, h - w * 0.04);
+    }
+    // Уличная доска на стене комнаты отдыха: вид на склон и правила для гостей.
+    function paintGuestBoard(g, w, h) {
+      g.fillStyle = "#f6f1e6";
+      g.fillRect(0, 0, w, h);
+      const sky = g.createLinearGradient(0, 0, 0, h * 0.55);
+      sky.addColorStop(0, "#f6c9a4");
+      sky.addColorStop(1, "#8eb4d8");
+      g.fillStyle = sky;
+      g.fillRect(28, 28, w * 0.62, h - 56);
+      g.fillStyle = "#fff3d2";
+      g.beginPath();
+      g.arc(w * 0.48, h * 0.16, h * 0.06, 0, 7);
+      g.fill();
+      g.fillStyle = "#7f9bb8";
+      g.beginPath();
+      g.moveTo(40, h * 0.48);
+      g.lineTo(w * 0.16, h * 0.22);
+      g.lineTo(w * 0.28, h * 0.4);
+      g.lineTo(w * 0.4, h * 0.16);
+      g.lineTo(w * 0.58, h * 0.42);
+      g.lineTo(w * 0.62, h * 0.48);
+      g.fill();
+      g.fillStyle = "#e7f1f8";
+      g.beginPath();
+      g.moveTo(40, h * 0.5);
+      g.lineTo(w * 0.22, h * 0.36);
+      g.lineTo(w * 0.62, h * 0.55);
+      g.lineTo(w * 0.62, h - 40);
+      g.lineTo(40, h - 40);
+      g.fill();
+      function run(color, x0, y0, x1, y1) {
+        g.strokeStyle = color;
+        g.lineWidth = 8;
+        g.lineCap = "round";
+        g.setLineDash([16, 12]);
+        g.beginPath();
+        g.moveTo(x0, y0);
+        g.lineTo(x1, y1);
+        g.stroke();
+      }
+      run("#f2c14e", w * 0.28, h * 0.78, w * 0.2, h * 0.42);
+      run("#7eb6e8", w * 0.22, h * 0.8, w * 0.24, h * 0.4);
+      run("#e23e8c", w * 0.36, h * 0.8, w * 0.3, h * 0.4);
+      g.setLineDash([]);
+      g.fillStyle = "#c4895a";
+      g.fillRect(w * 0.08, h * 0.7, w * 0.1, h * 0.12);
+      g.fillStyle = "#f7f4ee";
+      g.fillRect(w * 0.075, h * 0.68, w * 0.11, h * 0.035);
+      g.fillStyle = "#2a211c";
+      g.font = "700 " + Math.round(h * 0.045) + "px Segoe UI, sans-serif";
+      g.textAlign = "left";
+      g.fillText("Пунктир — трассы", 48, h * 0.16);
+      const rx = w * 0.66;
+      g.fillStyle = "#2a211c";
+      g.font = "800 " + Math.round(h * 0.055) + "px Segoe UI, sans-serif";
+      g.fillText("ПРАВИЛА", rx, h * 0.12);
+      g.font = "600 " + Math.round(h * 0.038) + "px Segoe UI, sans-serif";
+      const rules = [
+        "Каска на склоне обязательна.",
+        "Смотрите цвет трассы.",
+        "Кто выше — тот главный.",
+        "Не стойте под подъёмником.",
+        "Лыжи берите в прокате.",
+        "Прокат закрывается в 21:00.",
+      ];
+      rules.forEach(function (line, i) {
+        g.fillText((i + 1) + ".  " + line, rx, h * (0.24 + i * 0.1));
+      });
+      g.strokeStyle = "#6b4032";
+      g.lineWidth = 10;
+      g.strokeRect(14, 14, w - 28, h - 28);
     }
     // Афиша «Горка»: лыжник на белом склоне, бирюзовый фон.
     function paintRider(g, w, h) {
@@ -2195,11 +2269,13 @@
       porch.position.set(0, 2.55, -0.62);
       scene.add(porch);
 
-      // Сосульки под карнизом витрины. Короткие: ниже 2.05 м не свисают.
+      // Сосульки только под доской карниза, не в проёме двери. Широкий край упирается в софит.
       const ice = dmat(0xe9f4fb, 0.18);
-      for (let ix = -3.1; ix <= 3.1; ix += 0.55) {
-        const h = 0.12 + ((ix * 3.1) % 1) * 0.1;
-        const drop = prop(new THREE.ConeGeometry(0.028, Math.abs(h) + 0.08, 5), ice, ix, 2.24, -0.2);
+      const soffit = 2.58;
+      for (let ix = -3.15; ix <= 3.15; ix += 0.46) {
+        if (Math.abs(ix) < 1.05) continue;
+        const len = 0.18 + Math.abs((ix * 1.7) % 1) * 0.16;
+        const drop = prop(new THREE.ConeGeometry(0.03, len, 5), ice, ix, soffit - len / 2, -0.42);
         drop.rotation.x = Math.PI;
         drop.castShadow = false;
       }
@@ -2676,6 +2752,8 @@
       stand.castShadow = true;
       shelfMug(8.05, 0.58, 0.66, 0xf4efe4);
       shelfThermos(7.9, 0.58, 0.8, 0xb5483a);
+      // Улица смотрит на −Z. Доска на глухой стене пристройки, дверь магазина слева не закрыта.
+      framed(canvasTex(1280, 720, paintGuestBoard), 4.4, 1.95, 7.2, 1.5, 0.02, Math.PI);
     }
 
     loadResort("rest_room.glb", function (model) {
@@ -3468,7 +3546,8 @@
       for (let i = 0; i < pos.count; i++) {
         const lx = base[i * 2];
         const lz = base[i * 2 + 1];
-        pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.16, lz);
+        const gy = onTerrain(sx + lx, sz + lz, snowY(sx + lx, sz + lz));
+        pos.setXYZ(i, lx, gy + 0.08, lz);
       }
       pos.needsUpdate = true;
       mesh.geometry.computeVertexNormals();

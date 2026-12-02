@@ -316,12 +316,12 @@
   function onGroom(x, z) {
     if (x < GUIDE.x0 || x > GUIDE.x1) return false;
     if (z < GUIDE.z0 || z > GUIDE_FOOT) return false;
-    return groundY(x, z) >= GROOM_RISE;
+    return true;
   }
   function nearLane(x, z) {
-    if (x < GUIDE.x0 - 0.8 || x > GUIDE.x1 + 0.8) return false;
-    if (z < GUIDE.z0 - 0.4 || z > GUIDE_FOOT + 0.6) return false;
-    return groundY(x, z) >= GROOM_RISE - 0.08;
+    if (x < GUIDE.x0 - 1.1 || x > GUIDE.x1 + 1.1) return false;
+    if (z < GUIDE.z0 - 0.6 || z > GUIDE_FOOT + 1.2) return false;
+    return true;
   }
   function resetPass() {
     strips = [];
@@ -1335,6 +1335,38 @@
     paintSpot();
   }
 
+  function tuneGain(level, ups) {
+    const now = R.machineStats({ machine: level, machineUp: ups });
+    const next = R.machineStats({ machine: level, machineUp: ups + 1 });
+    const speed = Math.round((next.speed - now.speed) * 10) / 10;
+    const width = Math.round((next.width - now.width) * 100) / 100;
+    return "+" + speed.toFixed(1) + " м/с · ковш +" + width + " м";
+  }
+  function resortMapArt(liftName) {
+    function dash(x1, y1, x2, y2, color) {
+      return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + color + '" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 8"/>';
+    }
+    return '<div class="resort-map"><svg class="map-view" viewBox="0 0 640 280" role="img" aria-label="Вид на курорт">' +
+      '<defs><linearGradient id="mapSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6c9a4"/><stop offset="1" stop-color="#8eb4d8"/></linearGradient></defs>' +
+      '<rect width="640" height="280" fill="url(#mapSky)"/>' +
+      '<circle cx="470" cy="54" r="22" fill="#fff3d2"/>' +
+      '<polygon points="40,150 120,70 190,130 250,48 340,120 430,62 560,150" fill="#7f9bb8"/>' +
+      '<polygon points="250,48 220,90 250,82 275,98 300,78" fill="#f7f4ee"/>' +
+      '<polygon points="430,62 390,110 430,100 470,118 500,96" fill="#f7f4ee"/>' +
+      '<polygon points="30,168 210,118 430,168 610,210 610,280 30,280" fill="#e7f1f8"/>' +
+      '<polygon points="80,250 150,168 250,250" fill="#d5e4f0"/>' +
+      dash(250, 250, 168, 150, "#f2c14e") +
+      dash(210, 255, 200, 145, "#7eb6e8") +
+      dash(300, 258, 230, 140, "#e23e8c") +
+      '<line x1="360" y1="250" x2="300" y2="130" stroke="#2a3138" stroke-width="2" stroke-dasharray="2 7"/>' +
+      '<circle cx="360" cy="250" r="5" fill="#c4374a"/><circle cx="330" cy="190" r="4" fill="#c4374a"/><circle cx="300" cy="130" r="4" fill="#c4374a"/>' +
+      '<polygon points="70,248 70,214 150,200 168,214 150,228 78,248" fill="#c4895a"/>' +
+      '<polygon points="64,214 118,196 156,208 108,226" fill="#f7f4ee"/>' +
+      '<text x="78" y="236" fill="#fff6ea" font-size="11" font-family="Segoe UI, sans-serif">прокат</text>' +
+      '<text x="24" y="28" fill="#2a211c" font-size="16" font-weight="700" font-family="Segoe UI, sans-serif">Схема склона · ' + esc(liftName) + "</text>" +
+      '<text x="24" y="48" fill="#3a2a22" font-size="12" font-family="Segoe UI, sans-serif">Пунктир — трассы. Жёлтая готовится ковшом.</text>' +
+      "</svg></div>";
+  }
   function row(title, detail, button) {
     return '<div class="row"><div><b>' + esc(title) + "</b><small>" + detail + "</small></div>" + (button || "") + "</div>";
   }
@@ -1365,9 +1397,12 @@
           m.widthBase.toFixed(1) + "–" + m.widthMax.toFixed(1) + " м." +
           (owned ? " Сейчас " + stats.speed.toFixed(1) + " м/с и ковш " + stats.width.toFixed(1) + " м." : " Будет в полной версии.");
         const button = owned
-          ? (v.tuneCost ? btn("tune", "", "Прокачать · " + stars(v.tuneCost), state.cash < v.tuneCost) : "<p>Ковш уже на максимуме.</p>")
+          ? (v.tuneCost
+            ? '<div class="tune-row">' + btn("tune", "", "Прокачать · " + stars(v.tuneCost), state.cash < v.tuneCost) +
+              '<span class="tune-gain">' + esc(tuneGain(i, state.machineUp | 0)) + "</span></div>"
+            : "<p>Ковш уже на максимуме.</p>")
           : btn("machine", "", "Скоро", false);
-        return '<article class="gear-card"><div class="gear-pic ski" aria-hidden="true"></div><div><b>' +
+        return '<article class="gear-card"><div class="gear-pic m' + i + '" aria-hidden="true"></div><div><b>' +
           esc(m.name) + "</b><small>" + esc(detail) + "</small>" + button + "</div></article>";
       }).join("") + "</div>";
     } else if (tabletTab === "shop") {
@@ -1416,9 +1451,7 @@
     } else if (tabletTab === "map") {
       const lift = v.lift;
       const nextLift = v.nextLift;
-      html = '<div class="resort-map" aria-label="Карта курорта">' +
-        '<div class="map-slope"><i class="map-lift"></i><b>' + esc(lift.name) + "</b></div>" +
-        '<div class="map-shop">Магазин</div></div>';
+      html = resortMapArt(lift.name);
       html += row(
         "Подъёмник на карте",
         "тип " + lift.name + " · скорость " + (lift.speed || 0).toFixed(1) + " м/с · мест " + v.seats,
@@ -1487,7 +1520,7 @@
       els.spot.innerHTML =
         "<h2>Техника</h2>" +
         "<p>" + esc(v.machine.name) + " · " + v.speed.toFixed(1) + " м/с · ковш " + v.width.toFixed(1) + " м.</p>" +
-        (v.tuneCost ? '<button type="button" class="primary" data-act="tune"' + (state.cash < v.tuneCost ? " disabled" : "") + ">Прокачать ковш · " + stars(v.tuneCost) + "</button>" : "<p>Ковш уже на максимуме.</p>") +
+        (v.tuneCost ? '<div class="tune-row"><button type="button" class="primary" data-act="tune"' + (state.cash < v.tuneCost ? " disabled" : "") + ">Прокачать · " + stars(v.tuneCost) + "</button><span class=\"tune-gain\">" + esc(tuneGain(v.machineLevel, state.machineUp | 0)) + "</span></div>" : "<p>Ковш уже на максимуме.</p>") +
         (v.machineCost && nextMachine ? '<button type="button" data-act="machine">' + esc(nextMachine.name) + " · скоро</button>" : "") +
         '<button type="button" data-act="close-spot">Отойти</button>';
       return;
@@ -1516,6 +1549,8 @@
   }
 
   let settingsOpen = false;
+  let pauseFromUnlock = 0;
+  let lookHeld = false;
   function releaseLook() {
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   }
@@ -2237,6 +2272,12 @@
   });
 
   document.addEventListener("pointerlockchange", function () {
+    const locked = document.pointerLockElement === canvas;
+    if (lookHeld && !locked && playing && !settingsOpen && !tabletOpen && !letterOpen && !spot && !sleepAnim) {
+      openSettings(true);
+      pauseFromUnlock = performance.now();
+    }
+    lookHeld = locked;
     if (document.pointerLockElement && (settingsOpen || tabletOpen || letterOpen || spot)) releaseLook();
   });
 
@@ -2363,6 +2404,8 @@
     }
     if (key === "escape") {
       e.preventDefault();
+      if (performance.now() - pauseFromUnlock < 400) return;
+      if (document.pointerLockElement) return;
       openSettings(!settingsOpen);
       return;
     }
