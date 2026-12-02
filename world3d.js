@@ -1664,74 +1664,127 @@
     }
     // Уличная доска на стене комнаты отдыха: вид на склон и правила для гостей.
     function paintGuestBoard(g, w, h) {
-      g.fillStyle = "#f6f1e6";
+      g.fillStyle = "#fff6ea";
       g.fillRect(0, 0, w, h);
-      const sky = g.createLinearGradient(0, 0, 0, h * 0.55);
-      sky.addColorStop(0, "#f6c9a4");
-      sky.addColorStop(1, "#8eb4d8");
+      const pictureW = w * 0.62;
+      const sky = g.createLinearGradient(0, 28, 0, h * 0.62);
+      sky.addColorStop(0, "#2f6fd0");
+      sky.addColorStop(0.45, "#7ec0f0");
+      sky.addColorStop(1, "#ffb15a");
       g.fillStyle = sky;
-      g.fillRect(28, 28, w * 0.62, h - 56);
-      g.fillStyle = "#fff3d2";
+      g.fillRect(28, 28, pictureW, h - 56);
+      g.fillStyle = "rgba(255,236,170,0.55)";
       g.beginPath();
-      g.arc(w * 0.48, h * 0.16, h * 0.06, 0, 7);
+      g.arc(w * 0.5, h * 0.2, h * 0.11, 0, 7);
       g.fill();
-      g.fillStyle = "#7f9bb8";
+      g.fillStyle = "#ffe56a";
       g.beginPath();
-      g.moveTo(40, h * 0.48);
-      g.lineTo(w * 0.16, h * 0.22);
-      g.lineTo(w * 0.28, h * 0.4);
-      g.lineTo(w * 0.4, h * 0.16);
-      g.lineTo(w * 0.58, h * 0.42);
-      g.lineTo(w * 0.62, h * 0.48);
+      g.arc(w * 0.5, h * 0.2, h * 0.07, 0, 7);
       g.fill();
-      g.fillStyle = "#e7f1f8";
+      g.fillStyle = "#3c6eae";
       g.beginPath();
-      g.moveTo(40, h * 0.5);
-      g.lineTo(w * 0.22, h * 0.36);
-      g.lineTo(w * 0.62, h * 0.55);
-      g.lineTo(w * 0.62, h - 40);
-      g.lineTo(40, h - 40);
+      g.moveTo(36, h * 0.5);
+      g.lineTo(w * 0.14, h * 0.2);
+      g.lineTo(w * 0.26, h * 0.4);
+      g.lineTo(w * 0.38, h * 0.14);
+      g.lineTo(w * 0.54, h * 0.4);
+      g.lineTo(pictureW + 20, h * 0.5);
       g.fill();
+      g.fillStyle = "#f7fbff";
+      g.beginPath();
+      g.moveTo(w * 0.1, h * 0.28);
+      g.lineTo(w * 0.16, h * 0.2);
+      g.lineTo(w * 0.2, h * 0.3);
+      g.fill();
+      g.beginPath();
+      g.moveTo(w * 0.32, h * 0.24);
+      g.lineTo(w * 0.4, h * 0.14);
+      g.lineTo(w * 0.46, h * 0.28);
+      g.fill();
+      g.fillStyle = "#e9f6ff";
+      g.beginPath();
+      g.moveTo(36, h * 0.5);
+      g.lineTo(w * 0.2, h * 0.34);
+      g.lineTo(pictureW + 20, h * 0.52);
+      g.lineTo(pictureW + 20, h - 36);
+      g.lineTo(36, h - 36);
+      g.fill();
+      g.fillStyle = "#c5e4f8";
+      g.beginPath();
+      g.moveTo(36, h * 0.72);
+      g.lineTo(w * 0.28, h * 0.58);
+      g.lineTo(pictureW + 20, h * 0.78);
+      g.lineTo(pictureW + 20, h - 36);
+      g.lineTo(36, h - 36);
+      g.fill();
+      function pine(x, y, s) {
+        g.fillStyle = "#1f8a4c";
+        g.beginPath();
+        g.moveTo(x, y - s);
+        g.lineTo(x - s * 0.42, y);
+        g.lineTo(x + s * 0.42, y);
+        g.fill();
+        g.fillStyle = "#46c56e";
+        g.beginPath();
+        g.moveTo(x, y - s * 0.72);
+        g.lineTo(x - s * 0.28, y - s * 0.18);
+        g.lineTo(x + s * 0.28, y - s * 0.18);
+        g.fill();
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.moveTo(x, y - s);
+        g.lineTo(x - s * 0.16, y - s * 0.62);
+        g.lineTo(x + s * 0.16, y - s * 0.62);
+        g.fill();
+      }
+      pine(w * 0.08, h * 0.78, h * 0.1);
+      pine(w * 0.16, h * 0.84, h * 0.12);
+      pine(w * 0.46, h * 0.8, h * 0.09);
       function run(color, x0, y0, x1, y1) {
         g.strokeStyle = color;
-        g.lineWidth = 8;
+        g.lineWidth = 14;
         g.lineCap = "round";
-        g.setLineDash([16, 12]);
+        g.setLineDash([22, 14]);
         g.beginPath();
         g.moveTo(x0, y0);
         g.lineTo(x1, y1);
         g.stroke();
       }
-      run("#f2c14e", w * 0.28, h * 0.78, w * 0.2, h * 0.42);
-      run("#7eb6e8", w * 0.22, h * 0.8, w * 0.24, h * 0.4);
-      run("#e23e8c", w * 0.36, h * 0.8, w * 0.3, h * 0.4);
+      run("#ffd23a", w * 0.3, h * 0.82, w * 0.2, h * 0.4);
+      run("#2f9bff", w * 0.22, h * 0.84, w * 0.25, h * 0.38);
+      run("#ff3d8a", w * 0.38, h * 0.84, w * 0.31, h * 0.38);
+      run("#2fce62", w * 0.12, h * 0.8, w * 0.14, h * 0.48);
       g.setLineDash([]);
-      g.fillStyle = "#c4895a";
-      g.fillRect(w * 0.08, h * 0.7, w * 0.1, h * 0.12);
-      g.fillStyle = "#f7f4ee";
-      g.fillRect(w * 0.075, h * 0.68, w * 0.11, h * 0.035);
-      g.fillStyle = "#2a211c";
+      g.fillStyle = "#e24b3a";
+      g.fillRect(w * 0.07, h * 0.66, w * 0.11, h * 0.045);
+      g.fillStyle = "#f0a04a";
+      g.fillRect(w * 0.075, h * 0.7, w * 0.1, h * 0.11);
+      g.fillStyle = "#ffe56a";
+      g.fillRect(w * 0.09, h * 0.73, w * 0.025, h * 0.03);
+      g.fillRect(w * 0.13, h * 0.73, w * 0.025, h * 0.03);
+      g.fillStyle = "#1d3354";
       g.font = "700 " + Math.round(h * 0.045) + "px Segoe UI, sans-serif";
       g.textAlign = "left";
       g.fillText("Пунктир — трассы", 48, h * 0.16);
       const rx = w * 0.66;
-      g.fillStyle = "#2a211c";
+      g.fillStyle = "#1d3354";
       g.font = "800 " + Math.round(h * 0.055) + "px Segoe UI, sans-serif";
       g.fillText("ПРАВИЛА", rx, h * 0.12);
       g.font = "600 " + Math.round(h * 0.038) + "px Segoe UI, sans-serif";
       const rules = [
-        "Каска на склоне обязательна.",
+        "Шлем на склоне обязателен.",
         "Смотрите цвет трассы.",
-        "Кто выше — тот главный.",
+        "Кто ниже — тот главный.",
         "Не стойте под подъёмником.",
         "Лыжи берите в прокате.",
         "Прокат закрывается в 21:00.",
       ];
       rules.forEach(function (line, i) {
+        g.fillStyle = i % 2 ? "#1d3354" : "#9a2f4a";
         g.fillText((i + 1) + ".  " + line, rx, h * (0.24 + i * 0.1));
       });
-      g.strokeStyle = "#6b4032";
-      g.lineWidth = 10;
+      g.strokeStyle = "#8a3d2f";
+      g.lineWidth = 14;
       g.strokeRect(14, 14, w - 28, h - 28);
     }
     // Афиша «Горка»: лыжник на белом склоне, бирюзовый фон.
