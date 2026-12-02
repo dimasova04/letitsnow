@@ -1,0 +1,31 @@
+version: v2
+title: Let It Snow — ванпейджер MVP
+size: [794, 1123]
+customFonts:
+  - family: MiSans
+    src: "https://statics.kimi.ai/neo-design-static/p-font/MiSans.ttf"
+theme:
+  colors:
+    ink: "#1B2A38"
+    ink2: "#33475C"
+    snow: "#F5F8FA"
+    amber: "#F2B134"
+    red: "#C4374A"
+    muted: "#5A7184"
+    line: "#D8E1E8"
+  textStyles:
+    h2:
+      fontSize: 15
+      bold: true
+      color: "$ink"
+      letterSpacing: 1
+    body:
+      fontSize: 10
+      color: "$ink2"
+      lineHeight: 1.45
+    small:
+      fontSize: 8.5
+      color: "$muted"
+      lineHeight: 1.35
+pages:
+  - pages/1_onepager.page

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Let It Snow — ванпейджер</title>
+  <style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #d5dee6; color: #1B2A38; }
+    body { font-family: "Segoe UI", Arial, sans-serif; }
+    .sheet {
+      width: 794px;
+      min-height: 1123px;
+      margin: 24px auto;
+      background: #F5F8FA;
+      box-shadow: 0 12px 40px rgba(27, 42, 56, 0.18);
+    }
+    header {
+      background: #1B2A38;
+      color: #fff;
+      padding: 18px 44px 16px;
+      display: grid;
+      grid-template-columns: 1fr 114px;
+      gap: 12px;
+      align-items: center;
+    }
+    .kicker { color: #F2B134; letter-spacing: 2.5px; font-size: 9px; font-weight: 700; }
+    h1 { margin: 6px 0 4px; font-size: 42px; letter-spacing: 3px; font-weight: 800; line-height: 1; }
+    .sub { margin: 0; color: #C9D6E2; font-size: 12px; }
+    .badge {
+      background: #F2B134; color: #1B2A38; text-align: center;
+      font-weight: 800; font-size: 11px; line-height: 1.25; padding: 10px 8px;
+    }
+    .hero { position: relative; height: 250px; overflow: hidden; }
+    .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hero figcaption {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      background: rgba(27, 42, 56, 0.85); color: #E8EEF3;
+      font-size: 9.5px; padding: 7px 44px;
+    }
+    .mvp { display: grid; grid-template-columns: 4px 1fr; gap: 12px; margin: 16px 44px 8px; }
+    .mvp i { background: #F2B134; display: block; }
+    .mvp p { margin: 0; font-size: 10.5px; line-height: 1.5; }
+    .shots { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 12px 44px 0; }
+    .shots figure { margin: 0; }
+    .shots img { width: 100%; height: 138px; object-fit: cover; display: block; }
+    .shots figcaption { font-size: 8.5px; color: #5A7184; line-height: 1.35; margin-top: 4px; min-height: 24px; }
+    .cols { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 30px; margin: 16px 44px 0; }
+    h2 { margin: 0 0 6px; font-size: 15px; letter-spacing: 1px; }
+    h2 + .rule, .block .rule { height: 2px; background: #F2B134; margin-bottom: 8px; }
+    .mech p { margin: 0 0 3px; font-size: 9.4px; line-height: 1.4; color: #33475C; }
+    .mech b { color: #1B2A38; }
+    .dot { color: #F2B134; }
+    .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+    .nums strong { display: block; font-size: 22px; line-height: 1.1; }
+    .nums span { display: block; font-size: 8.5px; color: #5A7184; line-height: 1.35; }
+    table { width: 100%; border-collapse: collapse; font-size: 8.6px; color: #33475C; }
+    th { background: #1B2A38; color: #fff; text-align: left; font-weight: 700; padding: 5px 6px; }
+    td { padding: 5px 6px; border-bottom: 1px solid #D8E1E8; vertical-align: middle; }
+    tr.us td { background: #FDF3D7; color: #1B2A38; font-weight: 700; }
+    .side p { margin: 0 0 2px; font-size: 8.8px; line-height: 1.4; color: #33475C; }
+    .side h2 { margin-top: 12px; }
+    .side .now { color: #C4374A; }
+    footer {
+      margin: 14px 44px 0; padding: 8px 0 16px;
+      border-top: 1px solid #D8E1E8; color: #5A7184; font-size: 8.5px;
+    }
+  </style>
+</head>
+<body>
+  <article class="sheet">
+    <header>
+      <div>
+        <div class="kicker">БРАУЗЕРНАЯ 3D-ИГРА · МЕНЕДЖМЕНТ ГОРНОЛЫЖНОГО КУРОРТА</div>
+        <h1>LET IT SNOW</h1>
+        <p class="sub">Утром раскатываешь склон на снегоходе — днём открываешь прокат</p>
+      </div>
+      <div class="badge">ИГРАБЕЛЬНЫЙ<br>MVP</div>
+    </header>
+    <figure class="hero">
+      <img src="media/hero.jpg" alt="Курорт Горка на рассвете">
+      <figcaption>Курорт «Горка» на рассвете — локация собрана в собственном Blender-пайплайне и экспортирована в GLB</figcaption>
+    </figure>
+    <div class="mvp"><i></i><p>Это <b>играбельный MVP</b>: день проходит целиком — утренняя раскатка, десять минут кассы (утро, день, вечер, ночь) и сон на кровати. Гость получает инвентарь и скипас в любом порядке, шайба растит места, персонал выходит на смену. Свет и модели уже свои. <b>Дальше — анимации, звук и полировка интерфейса.</b></p></div>
+    <div class="shots">
+      <figure>
+        <img src="media/gameplay.png" alt="Раскатка склона">
+        <figcaption>Скриншот из игры — раскатка склона за рулём снегохода, шкала готовности</figcaption>
+      </figure>
+      <figure>
+        <img src="media/interior.jpg" alt="Интерьер проката">
+        <figcaption>Интерьер проката — стойки с живыми счётчиками остатка</figcaption>
+      </figure>
+      <figure>
+        <img src="media/lift.jpg" alt="Подъёмник-шайба">
+        <figcaption>Подъёмник-шайба и выход на жёлтую полосу катания</figcaption>
+      </figure>
+    </div>
+    <div class="cols">
+      <section class="block mech">
+        <h2>ЯДРО МЕХАНИКИ — УЖЕ РАБОТАЕТ</h2>
+        <div class="rule"></div>
+        <p><span class="dot">■</span> <b>Дневной цикл</b> — утро: раскатка до 100%; касса 10 минут: утро, день, вечер, ночь; сон на кровати</p>
+        <p><span class="dot">■</span> <b>Техника</b> — 5 машин от снегохода до профи-ратрака и наёмный ратракчик на утреннюю смену</p>
+        <p><span class="dot">■</span> <b>Прокат</b> — лыжи и сноуборды 3 уровней (дни 1 / 2 / 5), 8 цветов, стойки со счётчиком</p>
+        <p><span class="dot">■</span> <b>Гости</b> — галочки заказа, скипас и инвентарь в любом порядке, отказ на E, возврат</p>
+        <p><span class="dot">■</span> <b>Подъёмник</b> — шайба до 12 мест, затем бугель, кресло, гондола и скоростной</p>
+        <p><span class="dot">■</span> <b>Персонал</b> — продавец, тренер, спасатель, ратракчик; заказы коробок и кубки</p>
+        <p><span class="dot">■</span> <b>Прогрессия</b> — шесть курортов, цели по дням: 3 / 6 / 12 / 24 / 48 / 96</p>
+      </section>
+      <section class="block">
+        <h2>ПРОЕКТ В ЦИФРАХ</h2>
+        <div class="rule"></div>
+        <div class="nums">
+          <div><strong>5</strong><span>машин раскатки — от снегохода до ратрака</span></div>
+          <div><strong>6</strong><span>типов инвентаря в прокате</span></div>
+          <div><strong>8</strong><span>цветов пар в запросах гостей</span></div>
+          <div><strong>5</strong><span>типов подъёмника, шайба растит места до 12</span></div>
+          <div><strong>10 мин</strong><span>один игровой день кассы</span></div>
+          <div><strong>20 сек</strong><span>прокат: подъём и два спуска</span></div>
+        </div>
+      </section>
+    </div>
+    <div class="cols">
+      <section class="block">
+        <h2>ЧЕМ ОТЛИЧАЕМСЯ</h2>
+        <div class="rule"></div>
+        <table>
+          <thead><tr><th>Проект</th><th>Платформа</th><th>Роль игрока</th><th>Сессия</th></tr></thead>
+          <tbody>
+            <tr><td>Snowtopia: Ski Resort Tycoon</td><td>PC, Steam EA</td><td>менеджер сверху</td><td>длинная</td></tr>
+            <tr><td>Ski Resort Tycoon (2000)</td><td>PC</td><td>менеджер сверху</td><td>длинная</td></tr>
+            <tr><td>Мобильные idle-тайкуны</td><td>iOS / Android</td><td>кликер</td><td>короткая</td></tr>
+            <tr class="us"><td>Let It Snow</td><td>браузер, без установки</td><td>от первого лица: сам раскатываешь и чинишь</td><td>день = 10 минут</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="block side">
+        <h2>МОНЕТИЗАЦИЯ</h2>
+        <div class="rule"></div>
+        <p>· премиум-релиз Steam / itch.io после арт-прохода</p>
+        <p>· DLC: новые курорты — цепочка переездов уже заложена</p>
+        <p>· косметика техники и экипировки, без pay-to-win</p>
+        <p>· сейчас: бесплатный MVP для плейтестов</p>
+        <h2>ДОРОЖНАЯ КАРТА</h2>
+        <div class="rule"></div>
+        <p class="now"><b>1. Полировка</b> — анимации, звук, крупнее подсказки</p>
+        <p>2. Погода: спрос и утренняя раскатка</p>
+        <p>3. Курорты дальше Фудзи: Сочи, Альпы, Хибины, Аспен</p>
+        <p>4. Смены персонала по часам дня</p>
+        <p>5. Управление с телефона</p>
+      </section>
+    </div>
+    <footer>Vanilla JS + Three.js · ассеты — собственный Blender-пайплайн (генераторы → GLB) · синхронизация механики и графики через контрактный SYNC.md · запуск: npm run dev · 2026</footer>
+  </article>
+</body>
+</html>
