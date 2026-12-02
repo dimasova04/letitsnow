@@ -142,6 +142,9 @@
       shop: false,
       bought: false,
       letter: false,
+      served: 0,
+      returned: false,
+      desk: false,
       msg: "Перед вами письмо от вашего дедушки. Нажмите E и прочитайте его.",
     };
     s.intro.started = true;
@@ -223,6 +226,7 @@
   }
   function take(events) {
     (events || []).forEach(function (e) {
+      if (e.type === "sale" && state.intro && !state.intro.done) state.intro.served = (state.intro.served | 0) + 1;
       if (e.type === "sale" || e.type === "return" || e.type === "rescue" || e.type === "upgrade" || e.type === "open" || e.type === "achieve" || e.type === "refuse" || e.type === "analog" || e.type === "morning" || e.type === "nope") {
         say(e.text);
       }
@@ -388,7 +392,7 @@
     let b = Math.max(zFrom, zTo);
     a = Math.max(a, GUIDE.z0);
     b = Math.min(b, GUIDE_FOOT);
-    if (b - a < 0.05) return;
+    if (b - a < 0.001) return;
     const piece = {
       x: (GUIDE.x0 + GUIDE.x1) / 2,
       z: (a + b) / 2,
@@ -547,7 +551,7 @@
     packTableBoxes();
   }
   function packTableBoxes() {
-    const caps = { ski1: 10, board1: 10, ski2: 6, board2: 6, ski3: 3, board3: 3 };
+    const caps = { ski1: 1, board1: 1, ski2: 1, board2: 1, ski3: 1, board3: 1 };
     const groups = {};
     const kept = [];
     (state.boxes || []).forEach(function (b) {
@@ -562,7 +566,7 @@
     state.nextBox = state.nextBox || 1;
     Object.keys(groups).forEach(function (id) {
       const g = R.GEAR[id];
-      const cap = caps[id] || 10;
+      const cap = caps[id] || 1;
       const items = groups[id];
       for (let i = 0; i < items.length; i += cap) {
         const slice = items.slice(i, i + cap);
@@ -579,6 +583,7 @@
     });
     state.boxes = kept;
   }
+  packTableBoxes();
 
   function openShop() {
     const i = state.intro;
@@ -615,6 +620,9 @@
     if ((state.boxes || []).some(function (b) { return !b.held; })) return "box";
     if ((state.boxes || []).length || R.rackCount(state, "ski") < need || R.rackCount(state, "board") < need) return "unpack";
     if (!i.shop) return "shop";
+    if ((i.served || 0) < 2) return "serve";
+    if (!i.returned) return "return";
+    if (!i.desk) return "desk";
     return "done";
   }
 
@@ -790,6 +798,7 @@
     if (hands && (hands.kind === "return" || hands.kind === "pair")) {
       const cat = hands.cat || (R.GEAR[hands.id] && R.GEAR[hands.id].cat);
       if (cat === "board" ? atBoardRack() : atSkiRack()) {
+        if (hands.kind === "return" && state.intro) state.intro.returned = true;
         take(R.shelveHands(state));
         persist();
         return true;
@@ -1036,7 +1045,7 @@
     if (step === "lift") {
       return state.liftRepaired
         ? "Склон готов. Подойдите к синей табличке СТАРТ у нижней станции и нажмите F. Пока подъёмник стоит, скипас не примут."
-        : "Склон готов. Подойдите к синей табличке СТАРТ у нижней станции и нажмите F. Запуск стоит 100 ★.";
+        : "Склон готов. Подойдите к синей табличке СТАРТ у нижней станции и нажмите F. Ремонт подъёмника стоит 100 ★.";
     }
     if (step === "buy") {
       return "Зайдите в комнату отдыха справа от зала. Там компьютер: F открывает его. Закажите учебные лыжи и учебные сноуборды, по " + need + " пар. Сейчас сноубордов " + stockHave("board") + " из " + need + ".";
@@ -1044,6 +1053,13 @@
     if (step === "box") return "Заказ приехал коробками на стол слева в зале. Смотрите на коробку и нажмите F, чтобы взять её.";
     if (step === "unpack") return "Лыжи ставьте на левую стойку, сноуборды — на правую. Подойдите к нужной стойке с коробкой и нажмите F: пара встанет в свою ячейку. Учебные — в первую.";
     if (step === "shop") return "Инвентарь на стойках. Подойдите к табличке на двери магазина и нажмите F, чтобы открыть прокат.";
+    if (step === "serve") return "Гость у стойки. Над ним написано, что нужно. F на стойке берёт пару, F на госте отдаёт. Скипас — из синей пачки. Деньги заберите с кассы, тоже F. Так дважды: осталось " + (2 - (state.intro.served || 0)) + ".";
+    if (step === "return") {
+      return (state.returns && state.returns.length)
+        ? "Гость вернул инвентарь. F на возврате берёт пару, F на своей стойке ставит её в ячейку."
+        : "Двое обслужены. Скоро кто-то вернёт лыжи или сноуборд. Заберите возврат и поставьте на стойку.";
+    }
+    if (step === "desk") return "Подойдите к компьютеру в комнате отдыха и нажмите F. Здесь можно прокачивать технику, персонал и весь курорт.";
     return "Гость у стойки. Над ним написано, что нужно. F на стойке берёт пару, F на госте отдаёт. Скипас — из синей пачки на стойке. Деньги заберите с кассы, тоже F.";
   }
 
@@ -1110,6 +1126,9 @@
       ["box", "Коробки приедут на стол"],
       ["unpack", "Отнесите на стойку"],
       ["shop", "Откройте магазин"],
+      ["serve", "Обслужите двух гостей"],
+      ["return", "Примите возврат"],
+      ["desk", "Откройте компьютер"],
     ];
     if (step === "letter") {
       els.briefSteps.innerHTML = "";
@@ -1278,7 +1297,7 @@
       if (showLift) {
         els.liftPrompt.textContent = state.liftRepaired
           ? "Нажмите F, чтобы запустить"
-          : "Нажмите F, чтобы запустить · 100 ★";
+          : "Нажмите F, чтобы починить подъёмник · 100 ★";
       }
     }
     if (els.bannerBox) els.bannerBox.hidden = true;
@@ -1576,6 +1595,7 @@
     const computerLabel = document.querySelector("#tablet .tablet-head span");
     if (computerLabel) computerLabel.textContent = tabletTab === "garage" ? "терминал техники" : "компьютер";
     if (tabletOpen) {
+      if (state.intro && !state.intro.done && introStep() === "desk") state.intro.desk = true;
       releaseLook();
       paintTablet();
     }
@@ -2111,7 +2131,7 @@
         else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
         else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
         const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
-        if (bladeDown && moved > 0.02 && (nearLane(ox, oz) || nearLane(drivePose.x, drivePose.z))) stampStrip(oz, drivePose.z);
+        if (bladeDown && moved > 0.001 && (nearLane(ox, oz) || nearLane(drivePose.x, drivePose.z))) stampStrip(oz, drivePose.z);
       } else {
         let fwd = 0;
         let strafe = 0;

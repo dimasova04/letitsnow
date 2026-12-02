@@ -1080,8 +1080,11 @@
           b.rotation.set(0, 0.2, 0);
         } else {
           const slot = it.slot | 0;
-          b.position.set(TABLE_POS.x - 0.22 + (slot % 2) * 0.44, 0.84, TABLE_POS.z);
-          b.rotation.set(0, slot ? 0.08 : -0.08, 0);
+          const col = slot % 3;
+          const row = Math.floor(slot / 3) % 2;
+          const layer = Math.floor(slot / 6);
+          b.position.set(TABLE_POS.x + (col - 1) * 0.32, 0.84 + layer * 0.24, TABLE_POS.z + (row ? 0.12 : -0.12));
+          b.rotation.set(0, (col - 1) * 0.05, 0);
         }
       }
       if (!handBox) handBox = makeOrderBox();
