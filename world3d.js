@@ -80,10 +80,55 @@
     const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.28;
+    // Мягкая картинка (только вид, механику не трогает). ACES с экспозицией
+    // 1.28 выбеливал дерево до бежевого пластика. Кривая Khronos PBR Neutral
+    // держит цвет материала как есть и сжимает только яркие блики и снег.
+    // Если в сборке three нет заглушки CustomToneMapping — остаётся ACES.
+    let softTone = false;
+    (function softToneCurve() {
+      const chunks = THREE.ShaderChunk;
+      const stub = "vec3 CustomToneMapping( vec3 color ) { return color; }";
+      const src = chunks && chunks.tonemapping_pars_fragment;
+      if (!src) return;
+      if (src.indexOf("letitsnowNeutral") >= 0) { softTone = true; return; }
+      if (src.indexOf(stub) < 0) return;
+      chunks.tonemapping_pars_fragment = src.replace(stub, [
+        "// letitsnowNeutral",
+        "vec3 CustomToneMapping( vec3 color ) {",
+        "  const float startCompression = 0.76;",
+        "  const float desaturation = 0.15;",
+        "  color *= toneMappingExposure;",
+        "  float x = min( color.r, min( color.g, color.b ) );",
+        "  float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;",
+        "  color -= offset;",
+        "  float peak = max( color.r, max( color.g, color.b ) );",
+        "  if ( peak < startCompression ) return color;",
+        "  float d = 1.0 - startCompression;",
+        "  float newPeak = 1.0 - d * d / ( peak + d - startCompression );",
+        "  color *= newPeak / peak;",
+        "  float g = 1.0 - 1.0 / ( desaturation * ( peak - newPeak ) + 1.0 );",
+        "  return mix( color, vec3( newPeak ), g );",
+        "}",
+      ].join("\n"));
+      softTone = true;
+    })();
+    renderer.toneMapping = softTone ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = softTone ? 1.0 : 0.95;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCF с shadow.radius: край тени размывается шире, чем у PCFSoft.
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    // Виньетка поверх кадра (CSS, нулевая цена по производительности):
+    // тёплая и слабее прежней, чтобы углы не уходили в синюю грязь.
+    if (typeof document !== "undefined" && canvas.parentElement) {
+      const host = canvas.parentElement;
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const vig = document.createElement("div");
+      vig.style.cssText =
+        "position:absolute;inset:0;pointer-events:none;z-index:2;" +
+        "background:radial-gradient(ellipse at 50% 44%, rgba(0,0,0,0) 58%, rgba(46,26,18,0.20) 100%);";
+      host.appendChild(vig);
+    }
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x8ecaf0);
@@ -129,21 +174,42 @@
     const sun = new THREE.DirectionalLight(0xfff6e4, 3.2);
     sun.position.set(-8, 14, -6);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 40;
-    sun.shadow.camera.left = -12;
-    sun.shadow.camera.right = 12;
-    sun.shadow.camera.top = 12;
-    sun.shadow.camera.bottom = -12;
+    sun.shadow.camera.far = 110;
+    sun.shadow.camera.left = -40;
+    sun.shadow.camera.right = 40;
+    sun.shadow.camera.top = 40;
+    sun.shadow.camera.bottom = -40;
+    sun.shadow.bias = -0.0006;
+    // normalBias выше прежнего 0.04: широкое размытие без него даёт рябь на пологом снегу.
+    sun.shadow.normalBias = 0.11;
+    sun.shadow.radius = 2.6; // мягкий край тени (см. PCFShadowMap выше)
+    // Карта теней едет за игроком, иначе на верхнем склоне снег снова плоский.
+    sun.shadow.camera.left = -24;
+    sun.shadow.camera.right = 24;
+    sun.shadow.camera.top = 24;
+    sun.shadow.camera.bottom = -24;
     scene.add(sun);
-    const hemi = new THREE.HemisphereLight(0xd7eeff, 0xd5e0ea, 1.15);
+    scene.add(sun.target);
+    // Небо синее сверху, тёплый отсвет снизу: у шаров и коробок появляется
+    // объём, а тень на снегу выходит голубой, не серой.
+    const hemi = new THREE.HemisphereLight(0xc2dcff, 0xdcd2c6, 1.15);
     scene.add(hemi);
 
-    const lampA = new THREE.PointLight(0xffb15a, 46, 9, 2);
+    // Тёплые лампы зала. Днём горят вполсилы (раньше 20 %), к вечеру — в полную:
+    // тёплые пятна на дереве против холодного света из окна.
+    const LAMP_DAY = 0.55;
+    const warmLights = []; // { light, base, day } — уровень раздаёт applyDay
+    const warmHalos = []; // мягкие ореолы у лампочек (спрайты, не блум)
+    function warmLight(light, base, dayLevel) {
+      warmLights.push({ light: light, base: base, day: dayLevel == null ? LAMP_DAY : dayLevel });
+      return light;
+    }
+    const lampA = warmLight(new THREE.PointLight(0xffd9a8, 13, 9, 2), 13);
     lampA.position.set(-1.4, 2.55, 3.2);
     scene.add(lampA);
-    const lampB = new THREE.PointLight(0xffc98a, 36, 8, 2);
+    const lampB = warmLight(new THREE.PointLight(0xffe0b6, 12, 9, 2), 12);
     lampB.position.set(1.8, 2.5, 2.2);
     scene.add(lampB);
 
@@ -178,25 +244,119 @@
     nightSky.visible = false;
     scene.add(nightSky);
 
+    // --- Градиентный небесный купол вместо плоского фона ---
+    // Цвета гоняются дневным циклом через uniforms в applyDay.
+    const skyUni = {
+      topColor: { value: new THREE.Color(0x2e6db4) },
+      horizonColor: { value: new THREE.Color(0xcfe7f7) },
+      bottomColor: { value: new THREE.Color(0x9db8cc) },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) },
+      sunColor: { value: new THREE.Color(0xfff2dd) },
+      sunGlow: { value: 1.0 },
+    };
+    const skyMat2 = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: skyUni,
+      vertexShader: [
+        "varying vec3 vDir;",
+        "void main() {",
+        "  vDir = position;",
+        "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+        "}",
+      ].join("\n"),
+      fragmentShader: [
+        "uniform vec3 topColor, horizonColor, bottomColor, sunColor;",
+        "uniform vec3 sunDir;",
+        "uniform float sunGlow;",
+        "varying vec3 vDir;",
+        "void main() {",
+        "  vec3 d = normalize(vDir);",
+        "  float h = d.y;",
+        "  vec3 sky = h > 0.0",
+        "    ? mix(horizonColor, topColor, pow(min(h * 1.55, 1.0), 0.6))",
+        "    : mix(horizonColor, bottomColor, min(-h * 3.0, 1.0));",
+        "  float s = max(dot(d, normalize(sunDir)), 0.0);",
+        "  sky += sunColor * (pow(s, 420.0) * 2.2 + pow(s, 7.0) * 0.34) * sunGlow;",
+        "  gl_FragColor = vec4(sky, 1.0);",
+        // Раньше купол выводил линейный цвет без перевода в sRGB: небо
+        // выходило темнее и грязнее заданных цветов (ночная синь в полдень).
+        "  gl_FragColor = linearToOutputTexel(gl_FragColor);",
+        "}",
+      ].join("\n"),
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), skyMat2);
+    skyDome.renderOrder = -1;
+    scene.add(skyDome);
+
+    // --- Окружающий свет (IBL) из того же неба: убирает «пластилиновость»
+    // плоских материалов, даёт мягкие отражения и глубину теней. ---
+    // Яркость отражённого неба урезана (ENV_GAIN): в полную силу оно заливало
+    // зал под крышей ровным молочным светом и съедало тени на улице.
+    const ENV_GAIN = 0.5;
+    (function bakeEnvironment() {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const envSky = skyMat2.clone();
+      envSky.uniforms.topColor.value.multiplyScalar(ENV_GAIN);
+      envSky.uniforms.horizonColor.value.multiplyScalar(ENV_GAIN);
+      envSky.uniforms.bottomColor.value.multiplyScalar(ENV_GAIN);
+      envSky.uniforms.sunGlow.value = 0;
+      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), envSky));
+      const ground = new THREE.Mesh(
+        new THREE.CircleGeometry(50, 24),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xdfe9f2).multiplyScalar(ENV_GAIN) })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -2;
+      envScene.add(ground);
+      scene.environment = pmrem.fromScene(envScene, 0.06).texture;
+      pmrem.dispose();
+    })();
+
     function applyDay(opts) {
-      const t = opts.phase === "groom"
+      const t = opts.title
+        ? 0.16
+        : opts.phase === "groom"
         ? 0
         : (typeof opts.dayT === "number" ? Math.max(0, Math.min(1, opts.dayT)) : 0.3);
       const night = sleepNight(opts.sleepT);
       const up = Math.sin(Math.PI * (0.06 + 0.88 * t)); // sun height 0..1..0
       const a = 0.28 + (Math.PI - 0.56) * t;
-      sun.position.set(Math.cos(a) * 22, 1.5 + up * 14, -9);
-      sun.intensity = (0.9 + 2.4 * up) * (1 - night) + 0.08 * night;
+      const sx = Math.cos(a) * 22;
+      const sy = 1.5 + up * 14;
+      sun.position.set(camera.position.x + sx, sy, camera.position.z - 9);
+      sun.target.position.set(camera.position.x, camera.position.y - 1.2, camera.position.z);
+      sun.shadow.camera.updateProjectionMatrix();
+      sun.intensity = (1.2 + 2.1 * up) * (1 - night) + 0.08 * night;
       sun.color.copy(colA.set(sunNoon).lerp(colB.set(sunWarm), 1 - up)).lerp(colB.set(0x9ebcff), night);
-      hemi.intensity = (0.5 + 0.75 * up) * (1 - night) + 0.18 * night;
+      // Заполняющий свет неба на рассвете и закате теперь сильнее полуденного
+      // (раньше падал втрое, и снег серел) и теплеет к персиковому.
+      hemi.intensity = (1.9 - 0.9 * up) * (1 - night) + 0.14 * night;
+      hemi.color.copy(colA.set(0xc2dcff).lerp(colB.set(0xffe4d2), (1 - up) * 0.7)).lerp(colB.set(0x8fa8d8), night);
       const glow = t < 0.7 ? 0 : (t - 0.7) / 0.3; // lamps fade in near dusk
-      lampA.intensity = 46 * (0.2 + glow) * (1 - night) + 46 * night;
-      lampB.intensity = 36 * (0.2 + glow) * (1 - night) + 36 * night;
+      for (let wi = 0; wi < warmLights.length; wi++) {
+        const wl = warmLights[wi];
+        wl.light.intensity = wl.base * ((wl.day + (1 - wl.day) * glow) * (1 - night) + night);
+      }
+      const haloLevel = (0.34 + 0.4 * glow) * (1 - night) + 0.74 * night;
+      for (let hi = 0; hi < warmHalos.length; hi++) warmHalos[hi].material.opacity = haloLevel;
+      twinkleGarland((0.84 + 0.16 * glow) * (1 - night) + night);
       scene.background.copy(colA.set(skyDay).lerp(colB.set(skyLow), 1 - up)).lerp(colB.set(0x071426), night);
-      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up)).lerp(colB.set(0x14253b), night);
+      // Тёплая дымка у горизонта на рассвете/закате — сливает туман с куполом.
+      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(0xeec9a0), (1 - up) * 0.55)).lerp(colB.set(0x14253b), night);
       nightSky.visible = night > 0.01;
       starMat.opacity = night;
       moonMat.opacity = night;
+      // Купол неба следует за камерой и повторяет состояние дня.
+      skyDome.position.copy(camera.position);
+      skyUni.topColor.value.copy(colA.set(0x2e6db4).lerp(colB.set(0x27406e), 1 - up)).lerp(colB.set(0x050d1c), night);
+      skyUni.horizonColor.value.copy(colA.set(0xcfe7f7).lerp(colB.set(0xf2b57e), 1 - up)).lerp(colB.set(0x0a1626), night);
+      skyUni.bottomColor.value.copy(colA.set(0x9db8cc).lerp(colB.set(0x6b7b96), 1 - up)).lerp(colB.set(0x030910), night);
+      skyUni.sunDir.value.copy(sun.position).normalize();
+      skyUni.sunColor.value.copy(sun.color);
+      skyUni.sunGlow.value = Math.max(0, up) * (1 - night);
     }
 
     const fallbackGround = new THREE.Group();
@@ -310,10 +470,9 @@
 
     // Полки наград (SYNC.md «Обучение»): кубки двух видов из opts.awards
     // { ski, board } — до отдельной комнаты отдыха висят над компьютером.
-    const AWARD_POS = { x: -2.15, z: 5.9 };
-    addBox(AWARD_POS.x, 1.55, AWARD_POS.z, 1.1, 0.05, 0.26, mat(0x5c3a2c), true);
-    addBox(AWARD_POS.x, 2.05, AWARD_POS.z, 1.1, 0.05, 0.26, mat(0x5c3a2c), true);
-    meshParent = scene;
+    const awardRoot = new THREE.Group();
+    awardRoot.name = "award_cups";
+    scene.add(awardRoot);
     const awardSki = [], awardBoard = [];
     function makeCup(board) {
       const g = new THREE.Group();
@@ -332,17 +491,21 @@
       g.add(base, stem, bowl, mark);
       g.traverse(function (o) { o.castShadow = true; });
       g.visible = false;
-      scene.add(g);
+      awardRoot.add(g);
       return g;
     }
-    for (let i = 0; i < 3; i++) {
-      const c = makeCup(false);
-      c.position.set(AWARD_POS.x - 0.34 + i * 0.34, 1.575, AWARD_POS.z);
-      awardSki.push(c);
-      const b = makeCup(true);
-      b.position.set(AWARD_POS.x - 0.34 + i * 0.34, 2.075, AWARD_POS.z);
-      awardBoard.push(b);
+    function layAwardCups() {
+      for (let i = 0; i < awardSki.length; i++) {
+        awardSki[i].position.set(-0.28 + i * 0.28, 0.02, 0);
+        awardBoard[i].position.set(-0.28 + i * 0.28, 0.42, 0);
+      }
     }
+    for (let i = 0; i < 3; i++) {
+      awardSki.push(makeCup(false));
+      awardBoard.push(makeCup(true));
+    }
+    layAwardCups();
+    awardRoot.position.set(8.55, 1.35, 3.15);
 
     // Табло стоек: реальные числа присылает механика (SYNC.md:
     // «Уточнение стойки лыж» — opts.rackStock, «Сноуборды» — opts.boardRackStock).
@@ -354,12 +517,109 @@
     boardPanel.position.set(3.15, 1.8, 4.55);
     scene.add(boardPanel);
 
+    function headCard() {
+      const c = document.createElement("canvas");
+      c.width = 640;
+      c.height = 280;
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.45, 0.64),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+      );
+      mesh.position.y = 2.28;
+      mesh.renderOrder = 3;
+      mesh.visible = false;
+      // Табличка над головой не ловит взгляд: иначе F отдаёт скипас, пока читают заказ.
+      mesh.raycast = function () {};
+      let current = "";
+      mesh.userData.setLines = function (text) {
+        const next = text || "";
+        if (next === current) return;
+        current = next;
+        const g = c.getContext("2d");
+        g.clearRect(0, 0, c.width, c.height);
+        if (!next) return;
+        const lines = next.split("\n");
+        const checks = lines.every(function (line) { return /^[01]\|/.test(line); });
+        g.fillStyle = "rgba(255,246,234,0.96)";
+        g.strokeStyle = "#6b4032";
+        g.lineWidth = 10;
+        g.fillRect(8, 8, c.width - 16, c.height - 16);
+        g.strokeRect(8, 8, c.width - 16, c.height - 16);
+        g.textBaseline = "middle";
+        if (!checks) {
+          g.fillStyle = "#3a2414";
+          g.textAlign = "center";
+          g.font = "700 58px Arial, sans-serif";
+          if (lines.length === 1) g.fillText(lines[0], c.width / 2, c.height / 2);
+          else {
+            g.fillText(lines[0], c.width / 2, 78);
+            g.font = "600 48px Arial, sans-serif";
+            g.fillText(lines[1], c.width / 2, 148);
+          }
+          tex.needsUpdate = true;
+          return;
+        }
+        g.textAlign = "left";
+        g.font = "700 46px Arial, sans-serif";
+        const rowH = (c.height - 36) / lines.length;
+        lines.forEach(function (line, i) {
+          const done = line.charAt(0) === "1";
+          const label = line.slice(2);
+          const y = 18 + i * rowH;
+          const box = 54;
+          const by = y + (rowH - box) / 2;
+          g.fillStyle = done ? "#2f6a3a" : "#fffdf8";
+          g.fillRect(28, by, box, box);
+          g.strokeStyle = done ? "#2f6a3a" : "#3a2414";
+          g.lineWidth = 6;
+          g.strokeRect(28, by, box, box);
+          if (done) {
+            g.fillStyle = "#2f6a3a";
+            g.fillRect(28, by, box, box);
+            g.strokeStyle = "#fff6ea";
+            g.lineWidth = 7;
+            g.beginPath();
+            g.moveTo(40, by + 30);
+            g.lineTo(50, by + 42);
+            g.lineTo(70, by + 16);
+            g.stroke();
+          }
+          g.fillStyle = "#3a2414";
+          g.fillText(label, 100, y + rowH / 2);
+        });
+        tex.needsUpdate = true;
+      };
+      return mesh;
+    }
     const guest = makePerson(0xc4473a, false);
-    guest.position.set(0.35, 0, 3.15);
-    guest.rotation.y = Math.PI;
+    guest.position.set(0, 0, 0.25);
+    guest.rotation.y = 0;
     guest.userData.kind = "guest";
     guest.visible = false;
+    const guestLabel = headCard();
+    guest.add(guestLabel);
     scene.add(guest);
+    let guestWalk = { id: 0, t: 1 };
+    const returner = makePerson(0x2f5f93, false);
+    returner.position.set(1.15, 0, 0.95);
+    returner.rotation.y = 0.15;
+    returner.userData.kind = "returner";
+    returner.visible = false;
+    const returnLabel = headCard();
+    returner.add(returnLabel);
+    scene.add(returner);
+    let returnWalk = { id: 0, t: 1 };
+    const tillPay = new THREE.Group();
+    tillPay.visible = false;
+    scene.add(tillPay);
+    let loosePass = null;
+    let passTex = null;
+    const carry = new THREE.Group();
+    carry.visible = false;
+    scene.add(carry);
+    let carryKind = "";
 
     // Exterior fallback until Kimi's GLBs arrive. Her terrain replaces the cones.
     meshParent = fallbackPeaks;
@@ -411,11 +671,22 @@
         } else if (o.name === "boot" || o.name === "boot.001") {
           o.rotation.set(-0.3, 0, 0);
           o.position.set(side * 0.106, 0.64, 0.7);
-        } else if (o.name === "arm" || o.name === "arm.001") {
-          o.rotation.set(1.05, 0, side * -0.2);
-          o.position.set(side * 0.26, 0.98, 0.2);
-        } else if (o.name === "glove" || o.name === "glove.001") {
-          o.position.set(side * 0.2, 0.86, 0.46);
+        } else if (o.name === "arm" || o.name === "arm.001" || o.name === "glove" || o.name === "glove.001") {
+          // У новой модели ось руки в ступнях, а не в плече. Крутим вокруг плеча,
+          // иначе рукав улетает над капотом.
+          const shoulder = new THREE.Vector3(side * 0.23, 1.4, 0.02);
+          const hand = new THREE.Vector3(side * 0.28, 1.0, 0.46);
+          const q = new THREE.Quaternion().setFromUnitVectors(
+            new THREE.Vector3(0, -1, 0),
+            hand.clone().sub(shoulder).normalize()
+          );
+          o.quaternion.copy(q);
+          if (o.name.indexOf("glove") === 0) {
+            const rest = new THREE.Vector3(side * 0.27, 0.694, 0.005);
+            o.position.copy(shoulder).add(rest.sub(shoulder).applyQuaternion(q));
+          } else {
+            o.position.copy(shoulder).sub(shoulder.clone().applyQuaternion(q));
+          }
         }
       });
     }
@@ -548,19 +819,22 @@
     const stripGeo = new THREE.PlaneGeometry(1, 1);
     stripGeo.rotateX(-Math.PI / 2);
     const stripMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: 0xf4fbff,
       transparent: false,
       opacity: 1,
       depthTest: true,
       depthWrite: true,
       fog: false,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     for (let lv = 0; lv < 5; lv++) {
       (function (level) {
         if (!THREE.GLTFLoader) return; // loader не подключён — только фолбэк
         new THREE.GLTFLoader().load(
-          "assets/machines/machine_" + level + ".glb",
+          "assets/machines/machine_" + level + ".glb?v=20261130",
           function (gltf) {
             const m = gltf.scene;
             // Экспорт кладёт нос на +Z. −π/2 ставит его на −X якоря, как у процедурного снегохода.
@@ -601,6 +875,18 @@
     scene.add(ridersRoot);
 
     let characterTpl = null;
+    let sleeper = null;
+    function showSleeper(lie) {
+      if (!characterTpl) return;
+      if (!sleeper) {
+        sleeper = characterTpl.clone(true);
+        scene.add(sleeper);
+      }
+      const t = Math.max(0, Math.min(1, lie || 0));
+      sleeper.visible = true;
+      sleeper.position.set(8.35 + t * 0.7, t * 0.7, 3.15 - t * 0.8);
+      sleeper.rotation.set(t * (Math.PI / 2), 0, 0);
+    }
     let skiTpl = null;
     let boardTpl = null;
     function makeRider(id, colorHex) {
@@ -707,18 +993,10 @@
     const flakes = snowPoints();
     scene.add(flakes);
 
-    // Drifting clouds and ambient skiers on the slope.
+    // Облака над хребтом. Декоративных лыжников нет: на склоне только те,
+    // кому уже выдали пару. Иначе фигура появлялась сразу после J.
     const clouds = cloudBank();
     scene.add(clouds);
-    const skiers = [];
-    for (let i = 0; i < 3; i++) {
-      const sk = slopeSkier([0x2f6fad, 0xc4374a, 0x3d6b4f][i]);
-      sk.userData.p = i / 3;
-      sk.userData.speed = 0.055 + i * 0.012;
-      sk.userData.lane = 15.3 + i * 0.6; // жёлтая полоса, x 15.3…16.5
-      skiers.push(sk);
-      scene.add(sk);
-    }
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -793,6 +1071,8 @@
         if (i >= n) { b.visible = false; continue; }
         const it = world[i] || {};
         b.visible = true;
+        b.userData.kind = "orderBox";
+        b.userData.id = it.uid;
         tintBox(b, typeof it.color === "number" ? it.color : 0xf4f0e6);
         if (b.parent !== scene) scene.add(b);
         if (it.dropped) {
@@ -838,7 +1118,15 @@
       const hits = groundRay.intersectObject(terrainModel, true);
       if (!hits.length) return fallback;
       let y = hits[0].point.y;
-      for (let i = 1; i < hits.length; i++) if (hits[i].point.y > y) y = hits[i].point.y;
+      if (typeof fallback === "number") {
+        let best = Math.abs(y - fallback);
+        for (let i = 1; i < hits.length; i++) {
+          const d = Math.abs(hits[i].point.y - fallback);
+          if (d < best) { y = hits[i].point.y; best = d; }
+        }
+        return y;
+      }
+      for (let i = 1; i < hits.length; i++) if (hits[i].point.y < y) y = hits[i].point.y;
       return y;
     }
     const shaibaDisks = [];
@@ -849,20 +1137,96 @@
     let groomStripModel = null;
     let glowModel = null;
     let slopeReady = false;
-    function prepModel(root) {
+    // Мягкий проход по готовым материалам — на лету, после загрузки. Сами
+    // GLB, имена узлов и материалов не меняются: правятся цвет (теплее, без
+    // серо-бежевого), шероховатость и металличность. Лыжи и шлемы были
+    // «металлом» и отражали небо молочной плёнкой — теперь это крашеный пластик.
+    const LOOK = {
+      M_Wood: { color: 0xd2a779, roughness: 0.84 },
+      M_WoodLight: { color: 0xe6c392, roughness: 0.78 },
+      M_WoodDark: { color: 0x7c543c, roughness: 0.86 },
+      M_RestWall: { color: 0xcdb593, roughness: 0.92 },
+      M_Roof: { roughness: 0.78, metalness: 0.08 },
+      // Стекло без «металла»: лампы зала не горят в витрине белыми пятнами.
+      M_ShopGlass: { roughness: 0.06, metalness: 0 },
+      M_Ski_Red: { color: 0xd8483c, roughness: 0.45, metalness: 0.04 },
+      M_Ski_Blue: { color: 0x3f86d6, roughness: 0.45, metalness: 0.04 },
+      M_Ski_Gold: { color: 0xf0b43c, roughness: 0.4, metalness: 0.18 },
+      M_Ski_Green: { color: 0x4fae6a, roughness: 0.45, metalness: 0.04 },
+      M_Ski_Pink: { color: 0xee86b4, roughness: 0.45, metalness: 0.04 },
+      M_Helmet: { roughness: 0.5 },
+      M_Pine: { color: 0x3c7a55, roughness: 0.92 },
+      M_PineSnow: { color: 0xf7fbff, roughness: 0.78 },
+      M_Bark: { color: 0x6b4632, roughness: 0.92 },
+      // Неподготовленный снег остаётся темнее белых полос ратрака, но уже не серый.
+      M_Snow_Raw: { color: 0xcbd5e4, roughness: 0.96 },
+      M_Snow_Forest: { color: 0xf1f5fb, roughness: 0.93 },
+      M_BedBlanket: { roughness: 0.95 },
+    };
+    const INDOOR_FILE = /^(shop|rest_room|rack_five_colors|snowboard_rack|order_table|delivery_box)\.glb/;
+    const INDOOR_ENV = 0.45; // под крышей неба в отражениях меньше
+    // Зерно снега в мировых координатах: UV склона на весь хребет, текстура
+    // по ним растянулась бы в два пятна.
+    function snowShade(m) {
+      m.onBeforeCompile = function (shader) {
+        shader.vertexShader = "varying vec3 vSnowWorld;\n" + shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\n  vSnowWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;"
+        );
+        shader.fragmentShader = "varying vec3 vSnowWorld;\n" + shader.fragmentShader.replace(
+          "#include <color_fragment>",
+          [
+            "#include <color_fragment>",
+            "{",
+            "  vec3 p = vSnowWorld;",
+            "  float drift = sin(p.x * 0.11 + p.z * 0.07);",
+            "  float n = sin(p.x * 1.7 + p.z * 0.9) * sin(p.z * 1.4 - p.x * 0.6);",
+            "  n += sin(p.x * 4.8 + p.z * 5.2) * 0.35;",
+            "  diffuseColor.rgb *= 0.92 + 0.05 * drift + 0.045 * n;",
+            "}",
+          ].join("\n")
+        );
+      };
+      m.needsUpdate = true;
+    }
+    function lookPass(root, file) {
+      const indoor = INDOOR_FILE.test(file || "");
+      root.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        const list = Array.isArray(o.material) ? o.material : [o.material];
+        for (let i = 0; i < list.length; i++) {
+          const m = list[i];
+          if (!m) continue;
+          // Стекло не должно отбрасывать тень: через витрину в зал идёт солнце.
+          if (m.transparent && m.opacity < 0.6) o.castShadow = false;
+          if (m.userData.lookDone) continue;
+          m.userData.lookDone = true;
+          const rule = LOOK[m.name];
+          if (rule) {
+            if (rule.color != null && m.color) m.color.setHex(rule.color);
+            if (rule.roughness != null) m.roughness = rule.roughness;
+            if (rule.metalness != null) m.metalness = rule.metalness;
+          }
+          if (indoor && typeof m.envMapIntensity === "number") m.envMapIntensity = INDOOR_ENV;
+          if (m.name && m.name.indexOf("M_Snow") === 0) snowShade(m);
+        }
+      });
+      return root;
+    }
+    function prepModel(root, file) {
       root.traverse(function (o) {
         if (o.isMesh) {
           o.castShadow = true;
           o.receiveShadow = true;
         }
       });
-      return root;
+      return lookPass(root, file);
     }
     function loadResort(file, done) {
       if (!THREE.GLTFLoader) return;
       new THREE.GLTFLoader().load(
         "assets/resort/" + file,
-        function (gltf) { done(prepModel(gltf.scene)); },
+        function (gltf) { done(prepModel(gltf.scene, file)); },
         undefined,
         function () { done(null); }
       );
@@ -912,6 +1276,12 @@
         const tree = pineTpls[s.kind].clone(true);
         tree.position.set(s.x, s.y, s.z);
         tree.rotation.y = s.yaw;
+        const tint = 0.84 + Math.abs(Math.sin(s.x * 0.21 + s.z * 0.17)) * 0.28;
+        tree.traverse(function (o) {
+          if (!o.isMesh || !o.material || o.material.name !== "M_Pine") return;
+          o.material = o.material.clone();
+          o.material.color.multiplyScalar(tint);
+        });
         root.add(tree);
       });
     }
@@ -937,9 +1307,7 @@
     // They are not added: the only slope surface is terrain.glb.
     loadResort("completion_glow.glb", function (model) {
       if (!model) return;
-      model.position.copy(hillShift);
       model.visible = false;
-      scene.add(model);
       glowModel = model;
     });
     const lineChairs = [];
@@ -977,6 +1345,53 @@
       }
       for (let i = 0; i < shaibaDisks.length; i++) shaibaDisks[i].visible = i < n;
     }
+    function seatSignPole(model, poleName, boardName) {
+      const pole = model.getObjectByName(poleName);
+      const board = model.getObjectByName(boardName);
+      if (!pole || !board) return;
+      model.updateMatrixWorld(true);
+      const boardBox = new THREE.Box3().setFromObject(board);
+      const poleBox = new THREE.Box3().setFromObject(pole);
+      const oldH = Math.max(0.05, poleBox.max.y - poleBox.min.y);
+      const top = boardBox.min.y - 0.01;
+      const newH = Math.max(0.35, top - poleBox.min.y);
+      pole.scale.y *= newH / oldH;
+      model.updateMatrixWorld(true);
+      const next = new THREE.Box3().setFromObject(pole);
+      const parent = pole.parent || model;
+      const from = pole.getWorldPosition(new THREE.Vector3());
+      const to = from.clone();
+      to.y += top - next.max.y;
+      const localFrom = parent.worldToLocal(from.clone());
+      const localTo = parent.worldToLocal(to.clone());
+      pole.position.add(localTo.sub(localFrom));
+    }
+    function hangTerminalCaption(model) {
+      let host = null;
+      model.traverse(function (o) {
+        if (!host && /^purchase_terminal/.test(o.name || "")) host = o;
+      });
+      if (!host) return;
+      const cap = labelPlane("Улучшай и покупай новую технику", 0.72, 0.16, "#1d4e89", "#fff6ea");
+      cap.name = "purchase_caption";
+      host.add(cap);
+      host.updateWorldMatrix(true, false);
+      const box = new THREE.Box3().setFromObject(host);
+      const size = box.getSize(new THREE.Vector3());
+      cap.position.set(0, -Math.max(0.35, size.y * 0.42), Math.max(0.04, size.z * 0.08));
+    }
+    function parkAwardCups(model) {
+      let shelf = null;
+      model.traverse(function (o) {
+        if (shelf) return;
+        if (/award|cabinet|trophy/i.test(o.name || "")) shelf = o;
+      });
+      const host = shelf || model;
+      host.add(awardRoot);
+      awardRoot.position.set(shelf ? 0 : 1.35, shelf ? 0.9 : 1.35, shelf ? 0 : 0.65);
+      awardRoot.rotation.set(0, 0, 0);
+      layAwardCups();
+    }
     loadResort("lift_shaiba_line.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
@@ -986,10 +1401,14 @@
           shaibaDisks.push(o);
         } else if (o.name && o.name.indexOf("shaiba_sheave") === 0) {
           shaibaWheels.push(o);
+        } else if (o.name && o.name.indexOf("lift_start") === 0) {
+          o.userData.kind = "lift";
         }
       });
       shaibaLineModel = model;
       scene.add(model);
+      seatSignPole(model, "lift_start_pole", "lift_start_board");
+      seatSignPole(model, "lift_upgrade_pole", "lift_upgrade_board");
     });
     loadResort("lift_line.glb", function (model) {
       if (!model) return;
@@ -1059,6 +1478,740 @@
       hallDoors.left.rotation.y = hallDoorT * 1.55;
       hallDoors.right.rotation.y = hallDoorT * -1.55;
     }
+    // ------------------------------------------------------------------
+    // Уют зала и крыльца. Только вид: ничто из этого не ловит взгляд и клик
+    // (raycast отключён), не стоит в проходах, на стойке и на столе заказов.
+    // Собирается вместе с shop.glb: координаты — от его стен
+    // (зал: x −3.9…3.9, z 0.1…5.9, пол y 0.16, потолок y 3.1).
+    // ------------------------------------------------------------------
+    const decor = new THREE.Group();
+    decor.name = "cozy_decor";
+    scene.add(decor);
+    const NO_RAY = function () {};
+    let decorSeed = 11;
+    function drand() {
+      decorSeed = (decorSeed * 16807) % 2147483647;
+      return decorSeed / 2147483647;
+    }
+    function dmat(color, rough, extra) {
+      return new THREE.MeshStandardMaterial(Object.assign({
+        color: color,
+        roughness: rough == null ? 0.85 : rough,
+        metalness: 0,
+        envMapIntensity: INDOOR_ENV,
+      }, extra || {}));
+    }
+    function prop(geo, material, x, y, z, parent) {
+      const m = new THREE.Mesh(geo, material);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.raycast = NO_RAY;
+      (parent || decor).add(m);
+      return m;
+    }
+    function canvasTex(w, h, paint) {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      paint(c.getContext("2d"), w, h);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return t;
+    }
+    function tiled(tex, rx, ry) {
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(rx, ry);
+      return tex;
+    }
+    // Доски: ряды вдоль U, стыки вразбежку, лёгкая разница тона и волокно.
+    function paintPlanks(g, w, h, rows, tones, seam) {
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        const joint = Math.round((0.18 + ((r * 0.37) % 0.64)) * w);
+        g.fillStyle = tones[(r * 3) % tones.length];
+        g.fillRect(0, r * rh, joint, rh);
+        g.fillStyle = tones[(r * 3 + 1 + (r % 2)) % tones.length];
+        g.fillRect(joint, r * rh, w - joint, rh);
+        g.strokeStyle = "rgba(70,36,14,0.09)";
+        g.lineWidth = 1;
+        for (let i = 0; i < 4; i++) {
+          const y = r * rh + rh * (0.2 + 0.2 * i) + (drand() - 0.5) * 3;
+          g.beginPath();
+          g.moveTo(0, y);
+          g.bezierCurveTo(w * 0.3, y + 2.5, w * 0.65, y - 2.5, w, y);
+          g.stroke();
+        }
+        g.fillStyle = seam;
+        g.fillRect(0, r * rh, w, 2);
+        g.fillRect(joint, r * rh, 2, rh);
+      }
+    }
+    function poly(g, w, h, color, pts) {
+      g.fillStyle = color;
+      g.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        if (i === 0) g.moveTo(pts[i][0] * w, pts[i][1] * h);
+        else g.lineTo(pts[i][0] * w, pts[i][1] * h);
+      }
+      g.closePath();
+      g.fill();
+    }
+    function title(g, text, x, y, px, color, weight) {
+      g.fillStyle = color;
+      g.font = (weight || "700") + " " + px + "px Georgia, 'Times New Roman', serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(text, x, y);
+    }
+    // Афиша «Let it Snow»: солнце, три гряды, ёлки. Плоские пятна, без фото.
+    function paintPeaks(g, w, h) {
+      const sky = g.createLinearGradient(0, 0, 0, h * 0.75);
+      sky.addColorStop(0, "#f7dcae");
+      sky.addColorStop(1, "#f2b88c");
+      g.fillStyle = sky;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "#fdf1d6";
+      g.beginPath();
+      g.arc(w * 0.68, h * 0.25, w * 0.17, 0, 7);
+      g.fill();
+      poly(g, w, h, "#9db5d3", [[-0.05, 0.76], [0.17, 0.4], [0.33, 0.58], [0.47, 0.36], [0.78, 0.76]]);
+      poly(g, w, h, "#fbf3e4", [[0.17, 0.4], [0.115, 0.49], [0.16, 0.475], [0.19, 0.505], [0.225, 0.465]]);
+      poly(g, w, h, "#6189b8", [[0.2, 0.8], [0.63, 0.3], [1.06, 0.8]]);
+      poly(g, w, h, "#fbf3e4", [[0.63, 0.3], [0.53, 0.417], [0.585, 0.395], [0.63, 0.445], [0.675, 0.395], [0.73, 0.417]]);
+      poly(g, w, h, "#2f5f7c", [[-0.06, 0.82], [0.29, 0.52], [0.66, 0.82]]);
+      poly(g, w, h, "#fbf3e4", [[0.29, 0.52], [0.215, 0.585], [0.26, 0.572], [0.3, 0.61], [0.335, 0.568], [0.365, 0.585]]);
+      g.fillStyle = "#fbf3e4";
+      g.beginPath();
+      g.moveTo(0, h * 0.8);
+      g.bezierCurveTo(w * 0.3, h * 0.755, w * 0.7, h * 0.83, w, h * 0.775);
+      g.lineTo(w, h);
+      g.lineTo(0, h);
+      g.closePath();
+      g.fill();
+      const pines = [[0.08, 0.83, 0.07], [0.17, 0.85, 0.05], [0.84, 0.82, 0.08], [0.93, 0.845, 0.055], [0.74, 0.85, 0.045]];
+      pines.forEach(function (p) {
+        for (let k = 0; k < 3; k++) {
+          const s = p[2] * (1 - k * 0.24);
+          const top = p[1] - p[2] * 2.1 + k * p[2] * 0.2 - k * p[2] * 0.62;
+          poly(g, w, h, "#24504f", [[p[0], top], [p[0] - s * 0.62, top + s * 1.1], [p[0] + s * 0.62, top + s * 1.1]]);
+        }
+      });
+      g.fillStyle = "#b5483a";
+      g.fillRect(0, h * 0.845, w, h * 0.155);
+      title(g, "LET IT SNOW", w / 2, h * 0.898, Math.round(w * 0.105), "#fdf1d6");
+      title(g, "горнолыжный курорт", w / 2, h * 0.953, Math.round(w * 0.046), "#f7dcae", "400");
+      g.strokeStyle = "#fdf1d6";
+      g.lineWidth = Math.max(3, w * 0.012);
+      g.strokeRect(w * 0.035, w * 0.035, w * 0.93, h - w * 0.07);
+    }
+    // Схема трасс на бумаге: три линии по цвету сложности и пунктир подъёмника.
+    function paintTrailMap(g, w, h) {
+      g.fillStyle = "#f5ecd8";
+      g.fillRect(0, 0, w, h);
+      poly(g, w, h, "#dfe9f0", [[0.06, 0.9], [0.3, 0.42], [0.42, 0.56], [0.6, 0.2], [0.78, 0.5], [0.95, 0.9]]);
+      poly(g, w, h, "#ffffff", [[0.6, 0.2], [0.535, 0.33], [0.58, 0.31], [0.61, 0.36], [0.65, 0.31], [0.68, 0.335]]);
+      function piste(color, pts) {
+        g.strokeStyle = color;
+        g.lineWidth = w * 0.014;
+        g.lineCap = "round";
+        g.beginPath();
+        g.moveTo(pts[0] * w, pts[1] * h);
+        g.bezierCurveTo(pts[2] * w, pts[3] * h, pts[4] * w, pts[5] * h, pts[6] * w, pts[7] * h);
+        g.stroke();
+      }
+      piste("#3f9d5e", [0.6, 0.27, 0.4, 0.5, 0.52, 0.66, 0.3, 0.86]);
+      piste("#3a7ac6", [0.61, 0.27, 0.62, 0.5, 0.48, 0.62, 0.55, 0.86]);
+      piste("#cf4d42", [0.62, 0.27, 0.8, 0.45, 0.66, 0.62, 0.78, 0.86]);
+      g.strokeStyle = "#3a2c24";
+      g.lineWidth = w * 0.006;
+      g.setLineDash([w * 0.02, w * 0.014]);
+      g.beginPath();
+      g.moveTo(0.88 * w, 0.86 * h);
+      g.lineTo(0.64 * w, 0.24 * h);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = "#3a2c24";
+      [[0.88, 0.86], [0.8, 0.653], [0.72, 0.447], [0.64, 0.24]].forEach(function (p) {
+        g.fillRect(p[0] * w - w * 0.01, p[1] * h - w * 0.01, w * 0.02, w * 0.02);
+      });
+      poly(g, w, h, "#8a5a3c", [[0.12, 0.9], [0.12, 0.83], [0.2, 0.83], [0.2, 0.9]]);
+      poly(g, w, h, "#b5483a", [[0.105, 0.835], [0.16, 0.775], [0.215, 0.835]]);
+      title(g, "СХЕМА ТРАСС", w * 0.27, h * 0.105, Math.round(h * 0.085), "#2f5f6a");
+      g.fillStyle = "#b5483a";
+      g.fillRect(w * 0.06, h * 0.165, w * 0.42, h * 0.012);
+      const legend = [["#3f9d5e", "лёгкая"], ["#3a7ac6", "средняя"], ["#cf4d42", "сложная"]];
+      legend.forEach(function (l, i) {
+        g.fillStyle = l[0];
+        g.beginPath();
+        g.arc(w * 0.085, h * (0.25 + i * 0.075), h * 0.02, 0, 7);
+        g.fill();
+        g.fillStyle = "#3a2c24";
+        g.font = "400 " + Math.round(h * 0.048) + "px Georgia, 'Times New Roman', serif";
+        g.textAlign = "left";
+        g.textBaseline = "middle";
+        g.fillText(l[1], w * 0.115, h * (0.252 + i * 0.075));
+      });
+      g.strokeStyle = "#cbb894";
+      g.lineWidth = w * 0.008;
+      g.strokeRect(w * 0.02, w * 0.02, w * 0.96, h - w * 0.04);
+    }
+    // Афиша «Горка»: лыжник на белом склоне, бирюзовый фон.
+    function paintRider(g, w, h) {
+      g.fillStyle = "#2f6f6a";
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "#f4c36a";
+      g.beginPath();
+      g.arc(w * 0.3, h * 0.3, w * 0.2, 0, 7);
+      g.fill();
+      poly(g, w, h, "#3f8780", [[0.35, 0.62], [0.72, 0.3], [1.1, 0.62]]);
+      poly(g, w, h, "#fbf3e4", [[-0.05, 0.5], [1.05, 0.82], [1.05, 1.05], [-0.05, 1.05]]);
+      g.save();
+      g.translate(w * 0.55, h * 0.63);
+      g.rotate(0.28);
+      const u = w * 0.01;
+      g.fillStyle = "#3a2c24";
+      g.fillRect(-u * 15, u * 9.2, u * 32, u * 1.5);
+      g.fillStyle = "#28364a";
+      g.fillRect(-u * 4.5, u * 1, u * 4, u * 8.5);
+      g.fillRect(u * 1.5, u * 1, u * 4, u * 8.5);
+      g.fillStyle = "#e5673c";
+      g.beginPath();
+      g.moveTo(-u * 6, -u * 11);
+      g.lineTo(u * 6.5, -u * 11);
+      g.lineTo(u * 6, u * 2);
+      g.lineTo(-u * 5.5, u * 2);
+      g.closePath();
+      g.fill();
+      g.fillRect(u * 4, -u * 9, u * 8, u * 3.6);
+      g.fillStyle = "#f2c9a8";
+      g.beginPath();
+      g.arc(u * 0.6, -u * 15, u * 4.3, 0, 7);
+      g.fill();
+      g.fillStyle = "#fbf3e4";
+      g.beginPath();
+      g.arc(u * 0.6, -u * 16.2, u * 4.6, Math.PI, 0);
+      g.fill();
+      g.fillStyle = "#28364a";
+      g.fillRect(-u * 3.6, -u * 16.4, u * 8.6, u * 2.2);
+      g.strokeStyle = "#3a2c24";
+      g.lineWidth = u * 0.9;
+      g.beginPath();
+      g.moveTo(u * 11.5, -u * 7);
+      g.lineTo(u * 15, u * 9.5);
+      g.stroke();
+      g.restore();
+      title(g, "ГОРКА", w / 2, h * 0.115, Math.round(w * 0.17), "#fbf3e4");
+      title(g, "зима · снег · горы", w / 2, h * 0.925, Math.round(w * 0.06), "#2f6f6a", "400");
+      g.strokeStyle = "#f4c36a";
+      g.lineWidth = Math.max(3, w * 0.012);
+      g.strokeRect(w * 0.035, w * 0.035, w * 0.93, h - w * 0.07);
+    }
+    function paintFlake(g, w, h) {
+      g.fillStyle = "#3f7f8c";
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#fbf3e4";
+      g.lineCap = "round";
+      g.lineWidth = w * 0.045;
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        const cx = w / 2, cy = h / 2, r = w * 0.34;
+        g.beginPath();
+        g.moveTo(cx, cy);
+        g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        g.stroke();
+        for (let s = -1; s <= 1; s += 2) {
+          g.beginPath();
+          g.moveTo(cx + Math.cos(a) * r * 0.62, cy + Math.sin(a) * r * 0.62);
+          g.lineTo(cx + Math.cos(a) * r * 0.62 + Math.cos(a + s * 0.9) * r * 0.26, cy + Math.sin(a) * r * 0.62 + Math.sin(a + s * 0.9) * r * 0.26);
+          g.stroke();
+        }
+      }
+    }
+    function paintPine(g, w, h) {
+      g.fillStyle = "#f5ecd8";
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "#8a5a3c";
+      g.fillRect(w * 0.46, h * 0.74, w * 0.08, h * 0.12);
+      poly(g, w, h, "#3c7a55", [[0.5, 0.14], [0.3, 0.42], [0.7, 0.42]]);
+      poly(g, w, h, "#3c7a55", [[0.5, 0.3], [0.24, 0.6], [0.76, 0.6]]);
+      poly(g, w, h, "#3c7a55", [[0.5, 0.46], [0.18, 0.78], [0.82, 0.78]]);
+      poly(g, w, h, "#fbfbf6", [[0.5, 0.14], [0.42, 0.25], [0.5, 0.225], [0.58, 0.25]]);
+    }
+    function paintRug(g, w, h) {
+      g.fillStyle = "#b9553e";
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "#f1dfc0";
+      g.fillRect(18, 18, w - 36, h - 36);
+      g.fillStyle = "#2f6f6a";
+      g.fillRect(30, 30, w - 60, h - 60);
+      g.fillStyle = "#c4614a";
+      g.fillRect(44, 44, w - 88, h - 88);
+      const n = 5;
+      for (let i = 0; i < n; i++) {
+        const cx = 44 + (w - 88) * ((i + 0.5) / n);
+        const cy = h / 2;
+        const rx = (w - 88) / n * 0.42, ry = (h - 88) * 0.4;
+        g.fillStyle = "#f1dfc0";
+        g.beginPath();
+        g.moveTo(cx, cy - ry);
+        g.lineTo(cx + rx, cy);
+        g.lineTo(cx, cy + ry);
+        g.lineTo(cx - rx, cy);
+        g.closePath();
+        g.fill();
+        g.fillStyle = i % 2 ? "#e0a03e" : "#2f6f6a";
+        g.beginPath();
+        g.moveTo(cx, cy - ry * 0.52);
+        g.lineTo(cx + rx * 0.52, cy);
+        g.lineTo(cx, cy + ry * 0.52);
+        g.lineTo(cx - rx * 0.52, cy);
+        g.closePath();
+        g.fill();
+      }
+      g.fillStyle = "#f1dfc0";
+      for (let y = 6; y < h - 4; y += 12) {
+        g.fillRect(0, y, 12, 5);
+        g.fillRect(w - 12, y, 12, 5);
+      }
+    }
+    function paintMat(g, w, h) {
+      g.fillStyle = "#8f6f48";
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "rgba(60,40,22,0.25)";
+      for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2);
+      g.strokeStyle = "#5c4129";
+      g.lineWidth = 12;
+      g.strokeRect(10, 10, w - 20, h - 20);
+      g.strokeStyle = "#b5483a";
+      g.lineWidth = 5;
+      g.strokeRect(24, 24, w - 48, h - 48);
+    }
+    function framed(tex, w, h, x, y, z, yaw, frameColor) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.y = yaw;
+      prop(new THREE.BoxGeometry(w + 0.08, h + 0.08, 0.03), dmat(frameColor || 0x6b452e, 0.8), 0, 0, 0.015, g);
+      const art = prop(new THREE.PlaneGeometry(w, h), dmat(0xffffff, 0.95, { map: tex }), 0, 0, 0.0315, g);
+      art.castShadow = false;
+      decor.add(g);
+      return g;
+    }
+    // Тёмная панель из отдельных досок по низу стен: один InstancedMesh.
+    function wainscot(runs) {
+      const PW = 0.2, H = 0.66, T = 0.028, Y0 = 0.16;
+      const tones = [0x9c6b49, 0xa87650, 0x916243, 0xae7d57, 0x9f6e4b];
+      let total = 0;
+      runs.forEach(function (r) {
+        r.len = Math.hypot(r.bx - r.ax, r.bz - r.az);
+        r.n = Math.max(1, Math.round(r.len / PW));
+        total += r.n;
+      });
+      const planks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, H, T), dmat(0xffffff, 0.86), total);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+      const p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
+      const up = new THREE.Vector3(0, 1, 0);
+      const rail = dmat(0x7a4f36, 0.8);
+      const back = dmat(0x4e3222, 0.9);
+      let k = 0;
+      runs.forEach(function (r) {
+        const dx = (r.bx - r.ax) / r.len, dz = (r.bz - r.az) / r.len;
+        const yaw = Math.atan2(-dz, dx);
+        q.setFromAxisAngle(up, yaw);
+        const w = r.len / r.n;
+        for (let i = 0; i < r.n; i++) {
+          const t = (i + 0.5) * w;
+          p.set(r.ax + dx * t + r.nx * (0.01 + T / 2), Y0 + H / 2, r.az + dz * t + r.nz * (0.01 + T / 2));
+          s.set(w - 0.014, 1, 1);
+          m4.compose(p, q, s);
+          planks.setMatrixAt(k, m4);
+          planks.setColorAt(k, col.setHex(tones[Math.floor(drand() * tones.length)]));
+          k++;
+        }
+        const cx = (r.ax + r.bx) / 2, cz = (r.az + r.bz) / 2;
+        const board = prop(new THREE.BoxGeometry(r.len, H, 0.01), back, cx + r.nx * 0.005, Y0 + H / 2, cz + r.nz * 0.005);
+        board.rotation.y = yaw;
+        board.castShadow = false;
+        const cap = prop(new THREE.BoxGeometry(r.len, 0.045, 0.062), rail, cx + r.nx * 0.031, Y0 + H + 0.0225, cz + r.nz * 0.031);
+        cap.rotation.y = yaw;
+        cap.castShadow = false;
+        const base = prop(new THREE.BoxGeometry(r.len, 0.09, 0.05), rail, cx + r.nx * 0.025, Y0 + 0.045, cz + r.nz * 0.025);
+        base.rotation.y = yaw;
+        base.castShadow = false;
+      });
+      planks.instanceMatrix.needsUpdate = true;
+      if (planks.instanceColor) planks.instanceColor.needsUpdate = true;
+      planks.castShadow = false;
+      planks.receiveShadow = true;
+      planks.raycast = NO_RAY;
+      decor.add(planks);
+    }
+    function pottedPlant(x, z, kind, s, y0, potColor) {
+      const g = new THREE.Group();
+      g.position.set(x, y0 == null ? 0.16 : y0, z);
+      g.scale.setScalar(s || 1);
+      const potMat = dmat(potColor || 0xb8623f, 0.9, { flatShading: true });
+      prop(new THREE.CylinderGeometry(0.16, 0.115, 0.26, 8), potMat, 0, 0.13, 0, g);
+      prop(new THREE.CylinderGeometry(0.17, 0.17, 0.036, 8), potMat, 0, 0.256, 0, g);
+      prop(new THREE.CylinderGeometry(0.142, 0.142, 0.02, 8), dmat(0x4a3324, 1), 0, 0.268, 0, g).castShadow = false;
+      const greens = [0x4f9f62, 0x3f8752, 0x68b472, 0x5aa869];
+      if (kind === "ficus") {
+        prop(new THREE.CylinderGeometry(0.018, 0.03, 0.6, 5), dmat(0x6b4a30, 0.9), 0, 0.56, 0, g);
+        const spots = [
+          [0, 0.99, 0, 0.2], [0.12, 0.83, 0.05, 0.15], [-0.11, 0.87, -0.06, 0.16],
+          [0.03, 0.75, -0.12, 0.13], [-0.04, 1.15, 0.04, 0.14], [0.02, 0.79, 0.13, 0.12],
+        ];
+        spots.forEach(function (sp, i) {
+          const leaf = prop(new THREE.IcosahedronGeometry(sp[3], 0),
+            dmat(greens[i % greens.length], 0.85, { flatShading: true }), sp[0], sp[1], sp[2], g);
+          leaf.rotation.set(drand() * 3, drand() * 3, drand() * 3);
+          leaf.scale.y = 0.86;
+        });
+      } else if (kind === "snake") {
+        for (let i = 0; i < 7; i++) {
+          const bh = 0.44 + drand() * 0.36;
+          const a = i * 0.9 + drand() * 0.4;
+          const r = i === 0 ? 0 : 0.05 + drand() * 0.04;
+          const blade = prop(new THREE.ConeGeometry(0.052, bh, 4),
+            dmat(i % 3 === 0 ? 0x86bd62 : greens[i % greens.length], 0.8, { flatShading: true }),
+            Math.cos(a) * r, 0.26 + bh / 2, Math.sin(a) * r, g);
+          blade.scale.z = 0.35;
+          blade.rotation.set(0, -a, i === 0 ? 0 : -(0.12 + drand() * 0.1));
+        }
+      } else {
+        // «bush»: низкий кустик, с kind === "vine" — ещё и свисающие плети.
+        const blobs = [[0, 0.36, 0, 0.13], [0.09, 0.31, 0.04, 0.09], [-0.08, 0.32, -0.05, 0.1], [0.01, 0.3, -0.1, 0.085]];
+        blobs.forEach(function (sp, i) {
+          const leaf = prop(new THREE.IcosahedronGeometry(sp[3], 0),
+            dmat(greens[(i + 1) % greens.length], 0.85, { flatShading: true }), sp[0], sp[1], sp[2], g);
+          leaf.rotation.set(drand() * 3, drand() * 3, drand() * 3);
+        });
+        if (kind === "vine") {
+          [[0.17, 0.02, 0.5], [0.15, 0.13, 0.34], [0.16, -0.12, 0.42]].forEach(function (v, i) {
+            const strand = prop(new THREE.ConeGeometry(0.035, v[2], 4),
+              dmat(greens[i % greens.length], 0.85, { flatShading: true }), v[0], 0.27 - v[2] / 2, v[1], g);
+            strand.rotation.x = Math.PI;
+            strand.scale.z = 0.5;
+          });
+        }
+      }
+      decor.add(g);
+      return g;
+    }
+    // Мелочь на полках шлемов: ботинки, очки, термос, коробки воска, шапки.
+    function shelfBoots(x, y, z, color) {
+      const shell = dmat(color, 0.5);
+      const dark = dmat(0x2c3138, 0.6);
+      const clip = dmat(0xd8dde2, 0.4, { metalness: 0.3 });
+      for (let k = 0; k < 2; k++) {
+        const g = new THREE.Group();
+        g.position.set(x, y, z + k * 0.125);
+        g.rotation.y = (k ? -0.08 : 0.1);
+        prop(new THREE.BoxGeometry(0.27, 0.03, 0.095), dark, 0, 0.015, 0, g);
+        prop(new THREE.BoxGeometry(0.24, 0.09, 0.088), shell, 0, 0.075, 0, g);
+        prop(new THREE.BoxGeometry(0.11, 0.17, 0.086), shell, -0.055, 0.2, 0, g).rotation.z = -0.12;
+        prop(new THREE.BoxGeometry(0.1, 0.035, 0.092), dark, -0.06, 0.295, 0, g).rotation.z = -0.12;
+        prop(new THREE.BoxGeometry(0.02, 0.016, 0.094), clip, 0.03, 0.118, 0, g);
+        prop(new THREE.BoxGeometry(0.02, 0.016, 0.094), clip, -0.03, 0.2, 0, g);
+        decor.add(g);
+      }
+    }
+    function shelfGoggles(x, y, z, lensColor, strapColor) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.y = (drand() - 0.5) * 0.5;
+      prop(new THREE.BoxGeometry(0.1, 0.034, 0.17), dmat(strapColor, 0.8), -0.05, 0.04, 0, g);
+      prop(new THREE.BoxGeometry(0.05, 0.08, 0.185), dmat(0x2c3138, 0.6), 0.02, 0.045, 0, g);
+      prop(new THREE.BoxGeometry(0.02, 0.062, 0.165), dmat(lensColor, 0.12, { metalness: 0.15, envMapIntensity: 1.4 }), 0.045, 0.047, 0, g);
+      decor.add(g);
+    }
+    function shelfThermos(x, y, z, color) {
+      prop(new THREE.CylinderGeometry(0.04, 0.04, 0.2, 10), dmat(color, 0.35), x, y + 0.1, z);
+      prop(new THREE.CylinderGeometry(0.03, 0.042, 0.05, 10), dmat(0xf1e6d0, 0.5), x, y + 0.225, z);
+    }
+    function shelfMug(x, y, z, color) {
+      prop(new THREE.CylinderGeometry(0.042, 0.036, 0.085, 10), dmat(color, 0.4), x, y + 0.0425, z);
+      const ear = prop(new THREE.TorusGeometry(0.026, 0.008, 6, 10), dmat(color, 0.4), x, y + 0.045, z + 0.046);
+      ear.rotation.y = Math.PI / 2;
+    }
+    function shelfBoxes(x, y, z, colors) {
+      let top = y;
+      colors.forEach(function (c, i) {
+        const hh = 0.045 + (i % 2) * 0.012;
+        const b = prop(new THREE.BoxGeometry(0.2 - i * 0.02, hh, 0.14 - i * 0.012), dmat(c, 0.8), x, top + hh / 2, z);
+        b.rotation.y = (drand() - 0.5) * 0.5;
+        top += hh;
+      });
+    }
+    function shelfBeanie(x, y, z, color, pom) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      prop(new THREE.SphereGeometry(0.085, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), dmat(color, 0.95, { flatShading: true }), 0, 0.035, 0, g);
+      prop(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 10), dmat(pom, 0.95), 0, 0.02, 0, g);
+      prop(new THREE.IcosahedronGeometry(0.03, 0), dmat(pom, 0.95, { flatShading: true }), 0, 0.135, 0, g);
+      decor.add(g);
+    }
+    function shelfLantern(x, y, z) {
+      const iron = dmat(0x2c2a2a, 0.6, { metalness: 0.3 });
+      prop(new THREE.BoxGeometry(0.11, 0.02, 0.11), iron, x, y + 0.01, z);
+      prop(new THREE.BoxGeometry(0.11, 0.02, 0.11), iron, x, y + 0.17, z);
+      prop(new THREE.ConeGeometry(0.07, 0.05, 4), iron, x, y + 0.205, z).rotation.y = Math.PI / 4;
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (c) {
+        prop(new THREE.BoxGeometry(0.012, 0.15, 0.012), iron, x + c[0] * 0.048, y + 0.09, z + c[1] * 0.048);
+      });
+      const core = prop(new THREE.BoxGeometry(0.07, 0.11, 0.07),
+        new THREE.MeshStandardMaterial({ color: 0xffe2b0, emissive: 0xffb45a, emissiveIntensity: 1.5, roughness: 0.5 }),
+        x, y + 0.085, z);
+      core.castShadow = false;
+    }
+    // Шлемы из shop.glb — гладкие «яйца». Ремешок, линза очков и гребень
+    // добавлены рядом, сами меши и их имена не тронуты.
+    function dressHelmets(model) {
+      const strap = dmat(0x2a2f36, 0.7);
+      const lenses = [0xf0a23c, 0x7cc8e0, 0xe8705c];
+      let n = 0;
+      model.updateMatrixWorld(true);
+      model.traverse(function (o) {
+        if (!o.isMesh || !/^rental_helmet/.test(o.name || "")) return;
+        const p = o.getWorldPosition(new THREE.Vector3());
+        const sx = o.scale.x, sy = o.scale.y, sz = o.scale.z;
+        const band = prop(new THREE.CylinderGeometry(0.965, 1.012, 1, 16, 1, true), strap, p.x, p.y + sy * 0.14, p.z);
+        band.scale.set(sx, sy * 0.34, sz);
+        band.castShadow = false;
+        prop(new THREE.BoxGeometry(0.03, sy * 0.46, sz * 1.02), strap, p.x + sx * 0.955, p.y + sy * 0.14, p.z).castShadow = false;
+        prop(new THREE.BoxGeometry(0.03, sy * 0.34, sz * 0.9),
+          dmat(lenses[n % lenses.length], 0.12, { metalness: 0.15, envMapIntensity: 1.4 }),
+          p.x + sx * 0.985, p.y + sy * 0.14, p.z).castShadow = false;
+        prop(new THREE.BoxGeometry(sx * 1.15, 0.014, 0.035), strap, p.x - sx * 0.05, p.y + sy * 0.985, p.z).castShadow = false;
+        n++;
+      });
+    }
+    let haloTex = null;
+    function halo(x, y, z, size) {
+      if (!haloTex) {
+        haloTex = canvasTex(128, 128, function (g) {
+          const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+          gr.addColorStop(0, "rgba(255,226,170,0.85)");
+          gr.addColorStop(0.35, "rgba(255,196,120,0.3)");
+          gr.addColorStop(1, "rgba(255,180,100,0)");
+          g.fillStyle = gr;
+          g.fillRect(0, 0, 128, 128);
+        });
+      }
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: haloTex, transparent: true, opacity: 0.34, depthWrite: false,
+        blending: THREE.AdditiveBlending, fog: false,
+      }));
+      sp.position.set(x, y, z);
+      sp.scale.setScalar(size);
+      sp.raycast = NO_RAY;
+      decor.add(sp);
+      warmHalos.push(sp);
+      return sp;
+    }
+    // Гирлянда над витриной: провисающий провод и тёплые лампочки. Света не
+    // даёт (без лишних источников), лампочки слегка мерцают (applyDay).
+    let garland = null;
+    function hangGarland(x0, x1, y, z, spans, sag) {
+      const tints = [0xffd98a, 0xff9f5e, 0xfff0c8, 0x8fdcc6, 0xff8273];
+      const pts = [];
+      const bulbsAt = [];
+      const step = (x1 - x0) / spans;
+      for (let sI = 0; sI < spans; sI++) {
+        for (let j = 0; j <= 10; j++) {
+          if (sI > 0 && j === 0) continue;
+          const u = j / 10;
+          const px = x0 + (sI + u) * step;
+          const py = y - sag * 4 * u * (1 - u);
+          pts.push(new THREE.Vector3(px, py, z));
+          if (j % 2 === 1) bulbsAt.push([px, py - 0.035]);
+        }
+      }
+      const wire = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0x2b211c })
+      );
+      wire.raycast = NO_RAY;
+      decor.add(wire);
+      const bulbs = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(0.03, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+        bulbsAt.length
+      );
+      const m4 = new THREE.Matrix4();
+      const base = [];
+      const col = new THREE.Color();
+      for (let i = 0; i < bulbsAt.length; i++) {
+        m4.makeTranslation(bulbsAt[i][0], bulbsAt[i][1], z);
+        bulbs.setMatrixAt(i, m4);
+        base.push(new THREE.Color(tints[i % tints.length]));
+        bulbs.setColorAt(i, col.copy(base[i]));
+      }
+      bulbs.instanceMatrix.needsUpdate = true;
+      bulbs.raycast = NO_RAY;
+      decor.add(bulbs);
+      garland = { mesh: bulbs, base: base, tmp: col };
+    }
+    function twinkleGarland(level) {
+      if (!garland) return;
+      const g = garland;
+      for (let i = 0; i < g.base.length; i++) {
+        const k = level * (0.82 + 0.18 * Math.sin(clock.t * 1.6 + i * 2.1));
+        g.mesh.setColorAt(i, g.tmp.copy(g.base[i]).multiplyScalar(k));
+      }
+      g.mesh.instanceColor.needsUpdate = true;
+    }
+    // Снежная шапка: брусок с осевшими краями и неровным верхом.
+    const capSnowMat = new THREE.MeshStandardMaterial({ color: 0xf6f9fd, roughness: 0.95, metalness: 0, flatShading: true });
+    function snowCap(w, h, d, x, y, z) {
+      const sx = Math.max(2, Math.round(w / 0.35)), sz = Math.max(2, Math.round(d / 0.3));
+      const geo = new THREE.BoxGeometry(w, h, d, sx, 1, sz);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) < 0) continue;
+        const px = pos.getX(i), pz = pos.getZ(i);
+        const edge = Math.max(Math.abs(px) / (w / 2), Math.abs(pz) / (d / 2));
+        // Шум от координат: совпавшие вершины соседних граней сдвигаются одинаково.
+        const n = Math.sin(px * 7.3 + pz * 3.1) * 0.5 + Math.sin(px * 2.9 - pz * 8.7) * 0.5;
+        const drop = edge > 0.98 ? h * 0.55 : 0;
+        pos.setY(i, pos.getY(i) - drop + n * h * 0.28 * (edge > 0.98 ? 0.3 : 1));
+      }
+      geo.computeVertexNormals();
+      return prop(geo, capSnowMat, x, y, z);
+    }
+
+    // Сборка декора зала. Вызывается один раз из загрузчика shop.glb.
+    function dressShop(model) {
+      // Лампы — туда, где у модели висят лампочки (мир: ±2, 2.3, 2.4).
+      lampA.position.set(-2, 2.14, 2.4);
+      lampB.position.set(2, 2.14, 2.4);
+      halo(-2, 2.28, 2.4, 0.95);
+      halo(2, 2.28, 2.4, 0.95);
+      model.traverse(function (o) {
+        if (!o.isMesh || !o.material || o.material.name !== "M_LampWarm") return;
+        if (/^lamp_bulb/.test(o.name || "")) {
+          o.material = o.material.clone();
+          o.material.emissiveIntensity = 2.4;
+          o.castShadow = false;
+        }
+      });
+
+      // Мягкий верхний свет с тенью: один прожектор под потолком вместо
+      // ровной заливки. Тени от стойки, стола, стеллажей и гостей.
+      const key = warmLight(new THREE.SpotLight(0xffe9cf, 22, 11, 1.32, 0.85, 1.35), 22, 0.78);
+      key.position.set(0, 3.0, 3.5);
+      key.target.position.set(0, 0, 3.3);
+      key.castShadow = true;
+      key.shadow.mapSize.set(1024, 1024);
+      key.shadow.camera.near = 0.3;
+      key.shadow.camera.far = 9;
+      key.shadow.bias = -0.002;
+      key.shadow.normalBias = 0.03;
+      key.shadow.radius = 5;
+      scene.add(key, key.target);
+
+      // Пол, потолок, балки.
+      const floorTex = tiled(canvasTex(512, 512, function (g, w, h) {
+        paintPlanks(g, w, h, 8, ["#8a5d42", "#936649", "#825539", "#9a6c4d", "#8d6044"], "rgba(48,26,14,0.55)");
+      }), 4, 3);
+      prop(new THREE.BoxGeometry(7.8, 0.012, 5.8), dmat(0xffffff, 0.8, { map: floorTex }), 0, 0.165, 3.0).castShadow = false;
+      const ceilTex = tiled(canvasTex(512, 512, function (g, w, h) {
+        paintPlanks(g, w, h, 8, ["#dcb88c", "#e3c196", "#d5ae80", "#e0bc8e"], "rgba(120,80,45,0.4)");
+      }), 4, 3);
+      prop(new THREE.BoxGeometry(7.8, 0.02, 5.8), dmat(0xffffff, 0.9, { map: ceilTex }), 0, 3.088, 3.0).castShadow = false;
+      const beamMat = dmat(0x74492f, 0.85);
+      [-3, -1, 1, 3].forEach(function (bx) {
+        prop(new THREE.BoxGeometry(0.15, 0.17, 5.8), beamMat, bx, 2.995, 3.0).castShadow = false;
+      });
+
+      wainscot([
+        { ax: -3.9, az: 0.1, bx: -3.9, bz: 5.9, nx: 1, nz: 0 },
+        { ax: -3.9, az: 5.9, bx: 3.9, bz: 5.9, nx: 0, nz: -1 },
+        { ax: 3.9, az: 3.12, bx: 3.9, bz: 5.9, nx: -1, nz: 0 },
+        { ax: 3.9, az: 0.1, bx: 3.9, bz: 1.88, nx: -1, nz: 0 },
+        { ax: -3.9, az: 0.1, bx: -0.8, bz: 0.1, nx: 0, nz: 1 },
+        { ax: 0.8, az: 0.1, bx: 3.9, bz: 0.1, nx: 0, nz: 1 },
+      ]);
+
+      // Ковёр в рабочей зоне и коврик у входа: плоские, ходить не мешают.
+      const rug = prop(new THREE.PlaneGeometry(2.6, 1.5), dmat(0xffffff, 1, { map: canvasTex(512, 296, paintRug) }), 0.6, 0.174, 3.45);
+      rug.rotation.x = -Math.PI / 2;
+      rug.castShadow = false;
+      const doormat = prop(new THREE.PlaneGeometry(1.3, 0.62), dmat(0xffffff, 1, { map: canvasTex(256, 122, paintMat) }), 0, 0.174, 0.74);
+      doormat.rotation.x = -Math.PI / 2;
+      doormat.castShadow = false;
+
+      // Растения по углам, вне зоны ходьбы (|x| > 3.35 или z < 0.4).
+      pottedPlant(-3.6, 0.4, "ficus", 0.95);
+      pottedPlant(3.6, 0.4, "snake", 1.1, null, 0x3f7f8c);
+      pottedPlant(-3.64, 5.66, "snake", 0.95, null, 0xe0c9a0);
+
+      // Афиши и рамки. Задняя стена — z 5.9, правая — x 3.9, левая — x −3.9.
+      framed(canvasTex(512, 700, paintPeaks), 0.95, 1.3, -0.45, 1.78, 5.9, Math.PI);
+      framed(canvasTex(640, 448, paintTrailMap), 1.4, 0.98, 1.2, 1.72, 5.9, Math.PI, 0x8a5a3c);
+      framed(canvasTex(448, 620, paintRider), 0.8, 1.1, 3.9, 1.74, 1.0, -Math.PI / 2);
+      framed(canvasTex(256, 256, paintFlake), 0.4, 0.4, -3.9, 2.14, 0.78, Math.PI / 2, 0xe6c392);
+      framed(canvasTex(256, 256, paintPine), 0.4, 0.4, -3.9, 1.64, 0.78, Math.PI / 2, 0xe6c392);
+
+      // Кубки не трогаем: их место (awardRoot) задаёт код наград выше.
+
+      // Мелочь на полках шлемов (x −3.55; верх полок y 0.93 / 1.53 / 2.13).
+      const SX = -3.5;
+      shelfBeanie(SX, 0.93, 3.17, 0x2f6f6a, 0xf1dfc0);
+      shelfBoots(SX, 0.93, 4.1, 0xe5673c);
+      shelfBoxes(SX - 0.02, 0.93, 4.46, [0x3f7f8c, 0xe0a03e, 0xb5483a]);
+      pottedPlant(SX - 0.02, 5.25, "bush", 0.55, 0.93, 0xe0c9a0);
+      shelfThermos(SX + 0.04, 1.53, 3.1, 0xb5483a);
+      shelfMug(SX + 0.08, 1.53, 3.25, 0xf1e6d0);
+      shelfGoggles(SX + 0.1, 1.53, 4.08, 0xf0a23c, 0x2f6f6a);
+      shelfGoggles(SX + 0.1, 1.53, 4.36, 0x7cc8e0, 0xb5483a);
+      shelfBoxes(SX - 0.02, 1.53, 5.24, [0xe6c392, 0x4f9f62]);
+      shelfLantern(SX + 0.05, 2.13, 3.17);
+      pottedPlant(SX + 0.12, 4.22, "vine", 0.62, 2.13, 0x3f7f8c);
+      shelfBeanie(SX, 2.13, 5.24, 0xb5483a, 0xf1dfc0);
+      dressHelmets(model);
+
+      // Гирлянда над витриной (изнутри, под верхней балкой окна).
+      hangGarland(-3.75, 3.75, 2.38, 0.22, 6, 0.1);
+
+      // Снаружи: снег на подоконниках и над дверью, фонарь под карнизом.
+      snowCap(3.16, 0.075, 0.2, -2.39, 0.995, -0.165);
+      snowCap(3.16, 0.075, 0.2, 2.39, 0.995, -0.165);
+      snowCap(1.92, 0.07, 0.2, 0, 2.325, -0.17);
+      const iron = new THREE.MeshStandardMaterial({ color: 0x2c2a2a, roughness: 0.6, metalness: 0.3 });
+      prop(new THREE.BoxGeometry(0.035, 0.035, 0.26), iron, 0, 2.93, -0.23);
+      prop(new THREE.BoxGeometry(0.014, 0.1, 0.014), iron, 0, 2.87, -0.33);
+      prop(new THREE.BoxGeometry(0.15, 0.02, 0.15), iron, 0, 2.82, -0.33);
+      prop(new THREE.BoxGeometry(0.13, 0.02, 0.13), iron, 0, 2.63, -0.33);
+      prop(new THREE.BoxGeometry(0.09, 0.17, 0.09),
+        new THREE.MeshStandardMaterial({ color: 0xffe2b0, emissive: 0xffb45a, emissiveIntensity: 1.8, roughness: 0.5 }),
+        0, 2.725, -0.33).castShadow = false;
+      halo(0, 2.725, -0.33, 0.8);
+      const porch = warmLight(new THREE.PointLight(0xffc98a, 9, 7, 2), 9, 0.12);
+      porch.position.set(0, 2.55, -0.62);
+      scene.add(porch);
+
+      // Сосульки под карнизом витрины. Короткие: ниже 2.05 м не свисают.
+      const ice = dmat(0xe9f4fb, 0.18);
+      for (let ix = -3.1; ix <= 3.1; ix += 0.55) {
+        const h = 0.12 + ((ix * 3.1) % 1) * 0.1;
+        const drop = prop(new THREE.ConeGeometry(0.028, Math.abs(h) + 0.08, 5), ice, ix, 2.24, -0.2);
+        drop.rotation.x = Math.PI;
+        drop.castShadow = false;
+      }
+      // Утоптанный снег у двери, плоский, взгляд не ловит.
+      const padY = onTerrain(0, -1.15, 0.03);
+      const pad = prop(
+        new THREE.CircleGeometry(1.05, 18),
+        dmat(0xb7c4d2, 0.96),
+        0, (typeof padY === "number" ? padY : 0.03) + 0.025, -1.15
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.scale.set(0.72, 1.55, 1);
+      pad.castShadow = false;
+    }
+
     loadResort("shop.glb", function (model) {
       if (!model) return;
       // Front of her shop is local z ≈ -3. Shift puts that wall on the slope.
@@ -1067,10 +2220,103 @@
         if (!o.isMesh || !o.name) return;
         if (o.name === "window" || o.name === "sill") cutDoorGlass(o);
         if (o.name.indexOf("mullion") === 0 && Math.abs(o.position.x) < 0.4) o.visible = false;
+        if (o.name === "counter" || o.name === "counter_top") {
+          const prev = Array.isArray(o.material) ? o.material[0] : o.material;
+          const color = prev && prev.color ? prev.color.clone() : new THREE.Color(0x8b5a32);
+          o.material = new THREE.MeshStandardMaterial({
+            color: color,
+            roughness: 0.78,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            transparent: false,
+            opacity: 1,
+            depthWrite: true,
+          });
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
       });
+      // Столешница — самая крупная поверхность перед глазами: вместо ровной
+      // оранжевой плиты — светлые доски (та же геометрия и место).
+      const lidTex = tiled(canvasTex(512, 256, function (g, w, h) {
+        paintPlanks(g, w, h, 4, ["#d39a62", "#dba56c", "#cc925b", "#d7a067"], "rgba(96,56,28,0.5)");
+      }), 2, 1);
+      const counterLid = new THREE.Mesh(
+        new THREE.BoxGeometry(4.82, 0.08, 0.98),
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: lidTex,
+          roughness: 0.7,
+          metalness: 0,
+          envMapIntensity: INDOOR_ENV,
+          side: THREE.DoubleSide,
+        })
+      );
+      counterLid.position.set(0, 1.15, -1.2);
+      counterLid.castShadow = true;
+      counterLid.receiveShadow = true;
+      model.add(counterLid);
       scene.add(model);
       fallbackShop.visible = false;
       mountHallDoors(model);
+      // Двери зала — крашеные, цветом отделены от стен (узлы и имена прежние).
+      const doorPaint = new THREE.MeshStandardMaterial({ color: 0x3d756c, roughness: 0.72, metalness: 0, envMapIntensity: INDOOR_ENV });
+      const doorPanel = new THREE.MeshStandardMaterial({ color: 0x7ec4b6, roughness: 0.6, metalness: 0, envMapIntensity: INDOOR_ENV });
+      const doorBrass = new THREE.MeshStandardMaterial({ color: 0xd7b15a, roughness: 0.36, metalness: 0.5, envMapIntensity: 0.7 });
+      function dressDoorSlab(slab) {
+        if (!slab.geometry || slab.userData.doorDressed) return;
+        slab.userData.doorDressed = true;
+        slab.geometry.computeBoundingBox();
+        const b = slab.geometry.boundingBox;
+        const sx = b.max.x - b.min.x;
+        const sy = b.max.y - b.min.y;
+        const sz = b.max.z - b.min.z;
+        const cx = (b.min.x + b.max.x) / 2;
+        const cy = (b.min.y + b.max.y) / 2;
+        const cz = (b.min.z + b.max.z) / 2;
+        let thin = "z";
+        if (sx <= sy && sx <= sz) thin = "x";
+        else if (sy <= sx && sy <= sz) thin = "y";
+        if (thin === "y") return;
+        function addPanel(face, lift) {
+          const geo = thin === "z"
+            ? new THREE.BoxGeometry(sx * 0.72, sy * 0.3, 0.012)
+            : new THREE.BoxGeometry(0.012, sy * 0.3, sz * 0.72);
+          const mesh = new THREE.Mesh(geo, doorPanel);
+          mesh.position.set(
+            thin === "x" ? (face < 0 ? b.min.x - 0.008 : b.max.x + 0.008) : cx,
+            cy + lift,
+            thin === "z" ? (face < 0 ? b.min.z - 0.008 : b.max.z + 0.008) : cz
+          );
+          mesh.raycast = NO_RAY;
+          mesh.castShadow = false;
+          slab.add(mesh);
+        }
+        addPanel(-1, sy * 0.2);
+        addPanel(-1, -sy * 0.2);
+        addPanel(1, sy * 0.2);
+        addPanel(1, -sy * 0.2);
+        const edge = new THREE.Vector3(b.min.x, cy, cz);
+        const other = new THREE.Vector3(b.max.x, cy, cz);
+        slab.updateWorldMatrix(true, false);
+        const edgeW = slab.localToWorld(edge.clone());
+        const otherW = slab.localToWorld(other.clone());
+        const atMin = Math.abs(edgeW.x) <= Math.abs(otherW.x);
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, Math.min(0.18, sy * 0.12), 8), doorBrass);
+        grip.position.set(atMin ? b.min.x : b.max.x, b.min.y + sy * 0.46, cz);
+        if (thin === "z") grip.position.z = b.max.z + 0.02;
+        if (thin === "x") grip.position.x = atMin ? b.min.x - 0.02 : b.max.x + 0.02;
+        grip.raycast = NO_RAY;
+        grip.castShadow = false;
+        slab.add(grip);
+      }
+      model.traverse(function (o) {
+        if (o.isMesh && /^hall_door_slab/.test(o.name || "")) {
+          o.material = doorPaint;
+          dressDoorSlab(o);
+        }
+      });
+      dressShop(model);
     });
     loadResort("garage.glb", function (model) {
       if (!model) return;
@@ -1081,6 +2327,7 @@
         if (/^purchase_(screen|terminal|sign)/.test(n)) o.userData.kind = "garageTerminal";
       });
       scene.add(model);
+      hangTerminalCaption(model);
       garageShell.visible = false;
     });
     let skiRackModel = null;
@@ -1098,13 +2345,14 @@
       }
       return -1;
     }
-    function showRackGear(model, count) {
+    function showRackGear(model, countOrSlots) {
       if (!model) return;
-      const n = Math.max(0, count | 0);
+      const slots = Array.isArray(countOrSlots) ? countOrSlots : null;
+      const n = slots ? 0 : Math.max(0, countOrSlots | 0);
       model.traverse(function (o) {
         const slot = gearSlot(o);
         if (slot < 0) return;
-        o.visible = slot < n;
+        o.visible = slots ? (Number(slots[slot]) || 0) > 0 : slot < n;
       });
     }
     function labelPlane(text, w, h, fill, ink) {
@@ -1130,20 +2378,91 @@
         new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
       );
     }
-    let closedLabel = "";
-    const closedSign = labelPlane("Закрыто", 0.72, 0.28, "#8a2e2e", "#fff6ea");
-    closedSign.position.set(0, 1.28, 2.12);
+    // Табличка на правом стекле витрины. С улицы (−Z) читается настоящее
+    // состояние, из зала — оборот: открыли прокат, на улице «Открыто»,
+    // внутри видно «Закрыто».
+    let closedLabel = "Закрыто|Открыто";
+    const closedSign = new THREE.Group();
+    closedSign.position.set(2.15, 1.55, 0);
+    const streetFace = labelPlane("Закрыто", 0.62, 0.26, "#8a2e2e", "#fff6ea");
+    streetFace.position.z = -0.05;
+    streetFace.rotation.y = Math.PI;
+    const insideFace = labelPlane("Открыто", 0.62, 0.26, "#2f6a3a", "#fff6ea");
+    insideFace.position.z = 0.05;
+    closedSign.add(streetFace);
+    closedSign.add(insideFace);
     closedSign.userData.kind = "closedSign";
     scene.add(closedSign);
-    closedLabel = "Закрыто";
+    // Текстуры из assets/ui (банкнота-«звезда», скипасс) — грузятся асинхронно.
+    const uiTexLoader = new THREE.TextureLoader();
+    function loadUiTex(url) {
+      const t = uiTexLoader.load(url);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return t;
+    }
+    // Коробка карточек скипасса на кассовой стороне прилавка.
+    // Прилавок shop.glb: мир z ≈ 1.4…2.2, верх ≈ 1.12.
+    (function makePassBox() {
+      const g = new THREE.Group();
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.2), mat(0xc4a574, { roughness: 0.72 }));
+      tray.position.y = 0.045;
+      g.add(tray);
+      const passTexLocal = loadUiTex("assets/ui/skipass.png");
+      passTex = passTexLocal;
+      for (let i = 0; i < 6; i++) {
+        const top = i === 5;
+        const side = mat(top ? 0x2f6fad : 0xf7f1e6, { roughness: 0.4 });
+        // Верхняя карточка — с напечатанным дизайном скипасса (грань +Y).
+        const mats = top
+          ? [side, side, new THREE.MeshBasicMaterial({ map: passTex }), side, side, side]
+          : side;
+        const card = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.008, 0.15), mats);
+        if (top) {
+          card.position.set(0, 0.2, 0.04);
+          card.rotation.x = -1.15;
+        } else {
+          card.position.set(0, 0.1 + i * 0.009, 0);
+          card.rotation.z = (i - 2.5) * 0.035;
+        }
+        g.add(card);
+      }
+      const lip = labelPlane("СКИПАС", 0.28, 0.07, "#2f6fad", "#fff6ea");
+      lip.position.set(0, 0.16, 0.12);
+      g.add(lip);
+      g.position.set(0.95, 1.3, 2.12);
+      g.userData.kind = "pass";
+      scene.add(g);
+    })();
+    // Стопка банкнот «звёзд» у кассы + пара рассыпанных купюр.
+    (function makeCashStack() {
+      const billTex = loadUiTex("assets/ui/star_bill.png");
+      const edge = mat(0xd9d3b2, { roughness: 0.85 });
+      const billMats = [edge, edge, new THREE.MeshBasicMaterial({ map: billTex }), edge, edge, edge];
+      const geo = new THREE.BoxGeometry(0.16, 0.0016, 0.069);
+      // Деньги появляются только когда гость положил оплату.
+      for (let i = 0; i < 4; i++) {
+        const b = new THREE.Mesh(geo, billMats);
+        b.position.set((i - 1.5) * 0.012, i * 0.0022, (i - 1.5) * 0.006);
+        b.rotation.y = (i - 1.5) * 0.22;
+        tillPay.add(b);
+      }
+      tillPay.position.set(0.15, 1.124, 1.9);
+    })();
     function paintClosed(open) {
-      const t = open ? "Открыто" : "Закрыто";
-      if (closedLabel === t) return;
-      const next = labelPlane(t, 0.72, 0.28, open ? "#2f6a3a" : "#8a2e2e", "#fff6ea");
-      closedSign.material.map = next.material.map;
-      closedSign.material.needsUpdate = true;
-      next.geometry.dispose();
-      closedLabel = t;
+      const streetText = open ? "Открыто" : "Закрыто";
+      const insideText = open ? "Закрыто" : "Открыто";
+      const key = streetText + "|" + insideText;
+      if (closedLabel === key) return;
+      const street = labelPlane(streetText, 0.62, 0.26, open ? "#2f6a3a" : "#8a2e2e", "#fff6ea");
+      const inside = labelPlane(insideText, 0.62, 0.26, open ? "#8a2e2e" : "#2f6a3a", "#fff6ea");
+      streetFace.material.map = street.material.map;
+      insideFace.material.map = inside.material.map;
+      streetFace.material.needsUpdate = true;
+      insideFace.material.needsUpdate = true;
+      street.geometry.dispose();
+      inside.geometry.dispose();
+      closedLabel = key;
     }
     function makeStockCounter() {
       const c = document.createElement("canvas");
@@ -1174,26 +2493,60 @@
       mesh.renderOrder = 2;
       return mesh;
     }
-    function mountRackSigns(model, title) {
+    function classTag(text) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 128;
+      const g = c.getContext("2d");
+      g.clearRect(0, 0, c.width, c.height);
+      let size = 78;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.font = "700 " + size + "px Arial, sans-serif";
+      while (size > 34 && g.measureText(text).width > 490) {
+        size -= 4;
+        g.font = "700 " + size + "px Arial, sans-serif";
+      }
+      g.lineWidth = 14;
+      g.strokeStyle = "rgba(255, 246, 234, 0.94)";
+      g.strokeText(text, 256, 66);
+      g.fillStyle = "#3a2414";
+      g.fillText(text, 256, 66);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return new THREE.Mesh(
+        new THREE.PlaneGeometry(0.38, 0.075),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+      );
+    }
+    function mountRackSigns(model, title, captions) {
       let bakedFront = false;
       model.traverse(function (o) {
         if (o.userData && o.userData.labels_front) bakedFront = true;
       });
       model.userData.stockLabels = [];
-      // Her current racks bake «Лыжи» / «Сноуборды» and 1–5 on the hall face.
-      if (bakedFront) return;
       model.traverse(function (o) {
         const n = o.name || "";
-        if (/stock_(title|[1-5])$/.test(n)) o.visible = false;
+        if (/_stock_[1-5]$/.test(n) || /stock_[1-5]$/.test(n)) o.visible = false;
+        else if (!bakedFront && /stock_title$/.test(n)) o.visible = false;
       });
-      const head = labelPlane(title, 1.7, 0.2);
-      head.position.set(0, 2.02, 0.075);
-      model.add(head);
+      if (!bakedFront) {
+        const head = labelPlane(title, 1.7, 0.2);
+        head.position.set(0, 2.02, 0.075);
+        model.add(head);
+      }
+      const names = captions || [];
       for (let i = 0; i < 5; i++) {
         const cell = makeStockCounter();
-        cell.position.set(-0.8 + i * 0.4, 1.76, 0.081);
+        cell.position.set(-0.8 + i * 0.4, 1.76, 0.09);
         model.add(cell);
         model.userData.stockLabels.push(cell);
+        if (!names[i]) continue;
+        const tag = classTag(names[i]);
+        tag.position.set(-0.8 + i * 0.4, 1.64, 0.096);
+        tag.renderOrder = 3;
+        model.add(tag);
       }
     }
     function updateRackStock(model, values) {
@@ -1201,7 +2554,7 @@
       const counts = stockCounts(values);
       model.userData.hasStockCounts = !!counts;
       model.userData.stockLabels.forEach(function (cell, i) {
-        cell.userData.setText(counts ? counts[i] : String(i + 1));
+        cell.userData.setText(counts ? String(counts[i]) : "0");
       });
       return counts;
     }
@@ -1210,10 +2563,11 @@
       model.position.set(-2.55, 0, 2.4);
       model.rotation.y = Math.PI / 2;
       scene.add(model);
+      model.userData.kind = "skiRack";
       skiRackModel = model;
       showRackGear(model, 0);
       fallbackRacks.visible = false;
-      mountRackSigns(model, "Лыжи");
+      mountRackSigns(model, "Лыжи", ["Учебные", "Трассовые", "Спортивные"]);
       rackPanel.visible = false;
     });
     loadResort("snowboard_rack.glb", function (model) {
@@ -1221,9 +2575,10 @@
       model.position.set(2.55, 0, 4.55);
       model.rotation.y = -Math.PI / 2;
       scene.add(model);
+      model.userData.kind = "boardRack";
       boardRackModel = model;
       showRackGear(model, 0);
-      mountRackSigns(model, "Сноуборды");
+      mountRackSigns(model, "Сноуборды", ["Учебный", "Трассовый", "Спортивный"]);
       boardPanel.visible = false;
     });
     loadResort("order_table.glb", function (model) {
@@ -1269,14 +2624,68 @@
       while (orderBoxes.length) scene.remove(orderBoxes.pop());
     });
     // Нижний бугель не ставим: рабочий подъёмник — lift_line на горе.
+    // Комната отдыха: в модели только стены и две балки. Потолок, лампа и
+    // мелочь по углам — здесь. Взгляд не ловят, дверь (x ≈ 4.4, z ≈ 2.5)
+    // и компьютер (5.75, 3.15) остаются свободными.
+    function dressRestRoom() {
+      const ceilTex = tiled(canvasTex(512, 512, function (g, w, h) {
+        paintPlanks(g, w, h, 7, ["#e4c7a0", "#d7b48a", "#eccda8", "#c9a67c"], "rgba(110,72,40,0.35)");
+      }), 4, 3);
+      const ceil = prop(new THREE.BoxGeometry(5.35, 0.035, 4.25), dmat(0xffffff, 0.9, { map: ceilTex }), 7.2, 2.8, 2.55);
+      ceil.castShadow = false;
+      const beam = dmat(0x6a4030, 0.86);
+      [1.2, 2.55, 3.9].forEach(function (z) {
+        prop(new THREE.BoxGeometry(5.15, 0.1, 0.09), beam, 7.2, 2.72, z).castShadow = false;
+      });
+
+      const iron = dmat(0x2c2826, 0.55, { metalness: 0.35 });
+      prop(new THREE.CylinderGeometry(0.01, 0.01, 0.48, 6), iron, 6.5, 2.52, 2.4).castShadow = false;
+      const shade = prop(
+        new THREE.CylinderGeometry(0.26, 0.11, 0.16, 10),
+        dmat(0xf6e7c8, 0.62),
+        6.5, 2.22, 2.4
+      );
+      shade.castShadow = false;
+      const bulb = prop(
+        new THREE.SphereGeometry(0.045, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xffe6c0, emissive: 0xffb45a, emissiveIntensity: 2.2, roughness: 0.4 }),
+        6.5, 2.16, 2.4
+      );
+      bulb.castShadow = false;
+      halo(6.5, 2.16, 2.4, 1.05);
+      const lamp = warmLight(new THREE.PointLight(0xffc98a, 16, 9, 2), 16, 0.4);
+      lamp.position.set(6.5, 2.15, 2.4);
+      scene.add(lamp);
+
+      wainscot([
+        { ax: 4.7, az: 0.42, bx: 9.75, bz: 0.42, nx: 0, nz: 1 },
+        { ax: 4.7, az: 4.62, bx: 9.75, bz: 4.62, nx: 0, nz: -1 },
+        { ax: 9.78, az: 0.5, bx: 9.78, bz: 4.55, nx: -1, nz: 0 },
+        { ax: 4.62, az: 0.5, bx: 4.62, bz: 1.85, nx: 1, nz: 0 },
+        { ax: 4.62, az: 3.2, bx: 4.62, bz: 4.55, nx: 1, nz: 0 },
+      ]);
+
+      framed(canvasTex(512, 700, paintPeaks), 0.72, 0.96, 7.15, 1.55, 0.4, 0);
+      framed(canvasTex(256, 256, paintPine), 0.42, 0.42, 9.7, 1.7, 1.15, -Math.PI / 2, 0xe6c392);
+
+      pottedPlant(9.45, 0.7, "snake", 0.75);
+      const stand = prop(new THREE.BoxGeometry(0.38, 0.42, 0.38), dmat(0x8d5a38, 0.82), 8.05, 0.37, 0.72);
+      stand.castShadow = true;
+      shelfMug(8.05, 0.58, 0.66, 0xf4efe4);
+      shelfThermos(7.9, 0.58, 0.8, 0xb5483a);
+    }
+
     loadResort("rest_room.glb", function (model) {
       if (!model) return;
       model.position.set(7.2, 0, 2.5);
       model.traverse(function (o) {
         const n = o.name || "";
         if (/monitor|computer_/.test(n)) o.userData.kind = "computer";
+        if (/^rest_bed/.test(n)) o.userData.kind = "bed";
       });
       scene.add(model);
+      parkAwardCups(model);
+      dressRestRoom();
       fallbackComputer.visible = false;
     });
     loadResort("character.glb", function (model) {
@@ -1288,16 +2697,13 @@
       while (guest.children.length) guest.remove(guest.children[0]);
       const fig = model.clone(true);
       guest.add(fig);
+      // Модель снимает всё с группы гостя, в том числе табличку заказа.
+      guestLabel.position.y = 2.35;
+      guest.add(guestLabel);
       const seated = model.clone(true);
       sitOnSeat(seated);
       driver.add(seated);
       while (ridersRoot.children.length) ridersRoot.remove(ridersRoot.children[0]);
-      skiers.forEach(function (sk) {
-        if (sk.children[0]) sk.remove(sk.children[0]);
-        const body = characterTpl.clone(true);
-        body.rotation.x = 0.12;
-        sk.add(body);
-      });
     });
     loadResort("ski.glb", function (model) {
       if (!model) return;
@@ -1321,11 +2727,20 @@
 
     function frame(opts) {
       clock.t += 0.016;
+      const wantFov = opts.title ? 68 : 52;
+      if (Math.abs(camera.fov - wantFov) > 0.1) {
+        camera.fov = wantFov;
+        camera.updateProjectionMatrix();
+      }
       const mode = opts.mode || "counter";
       // Поездка на ратраке: opts.drive задаёт позу машины, камера — от
       // третьего лица и следит за ней (SYNC.md).
       const drive = (opts.drive && typeof opts.drive.x === "number" && typeof opts.drive.z === "number") ? opts.drive : null;
-      if (drive) {
+      if (opts.sleepView) {
+        chaseInit = false;
+        camera.position.set(opts.sleepView.x, opts.sleepView.y, opts.sleepView.z);
+        camera.lookAt(opts.sleepView.tx, opts.sleepView.ty, opts.sleepView.tz);
+      } else if (drive) {
         // yaw = 0 — нос на -Z, нос смотрит на (-sin yaw, 0, -cos yaw)
         // (та же конвенция, что у FPS-камеры).
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
@@ -1366,14 +2781,19 @@
         camera.lookAt(look);
       }
       applyDay(opts);
+      if (opts.sleepView) showSleeper(opts.lie);
+      else if (sleeper) sleeper.visible = false;
       // Шкала подготовки склона: значение из opts.groomPct (0..100).
       if (gmEl) {
         if (typeof opts.groomPct === "number") {
           const p = Math.max(0, Math.min(100, opts.groomPct));
           gmEl.hidden = false;
-          if (gmFill) gmFill.style.width = p.toFixed(1) + "%";
-          if (gmPct) gmPct.textContent = p >= 99 ? "склон готов" : Math.round(p) + "%";
-          gmEl.classList.toggle("done", p >= 99);
+          const ready = p >= 99.5;
+          const title = gmEl.querySelector(".gm-title");
+          if (gmFill) gmFill.style.width = (ready ? 100 : p).toFixed(1) + "%";
+          if (title) title.textContent = ready ? "Склон очищен" : "Склон подготовлен";
+          if (gmPct) gmPct.textContent = (ready ? 100 : Math.round(p)) + "%";
+          gmEl.classList.toggle("done", ready);
         } else {
           gmEl.hidden = true;
         }
@@ -1381,7 +2801,85 @@
       syncRiders(opts.rentals || [], opts.rideWidth);
       syncStrips(Array.isArray(opts.strips) ? opts.strips : []);
       syncGuide(opts.phase === "groom" ? opts.guide : null);
-      guest.visible = opts.phase === "open" && opts.queue > 0;
+      if (opts.phase === "open" && opts.queue > 0) {
+        if (guestWalk.id !== opts.guestId) {
+          guestWalk.id = opts.guestId || 0;
+          guestWalk.t = 0;
+        }
+        guestWalk.t = Math.min(1, guestWalk.t + 0.016 / 2.4);
+        const doorZ = 0.22;
+        const tillZ = 0.62;
+        guest.position.set(0, 0, doorZ + (tillZ - doorZ) * guestWalk.t);
+        guest.rotation.y = 0;
+        guest.visible = true;
+        guestLabel.visible = !!opts.guestNeed;
+        guestLabel.userData.setLines(opts.guestNeed || "");
+        guestLabel.lookAt(camera.position);
+      } else {
+        guest.visible = false;
+        guestWalk.t = 1;
+        guestLabel.visible = false;
+      }
+      if (opts.returnNeed) {
+        if (returnWalk.id !== opts.returnToken) {
+          returnWalk.id = opts.returnToken || 0;
+          returnWalk.t = 0;
+        }
+        returnWalk.t = Math.min(1, returnWalk.t + 0.016 / 1.6);
+        // Стойка занимает z 1.28–2.32. Гость с возвратом остаётся перед ней,
+        // справа от очереди, и не заходит в столешницу.
+        returner.position.set(1.55, 0, 0.18 + (0.62 - 0.18) * returnWalk.t);
+        returner.rotation.y = 0.15;
+        returner.visible = true;
+        returnLabel.visible = true;
+        returnLabel.userData.setLines(opts.returnNeed);
+        returnLabel.lookAt(camera.position);
+      } else {
+        returner.visible = false;
+        returnWalk.t = 1;
+      }
+      tillPay.visible = (opts.till | 0) > 0;
+      if (loosePass) loosePass.visible = !(opts.hands && opts.hands.kind === "pass");
+      const held = opts.hands;
+      const heldKey = held ? held.kind + ":" + (held.id || "") + ":" + (held.color || 0) : "";
+      if (!held || opts.drive) {
+        carry.visible = false;
+        carryKind = "";
+      } else {
+        if (carryKind !== heldKey) {
+          carryKind = heldKey;
+          while (carry.children.length) carry.remove(carry.children[0]);
+          if (held.kind === "pass") {
+            const face = new THREE.MeshBasicMaterial({ map: passTex, side: THREE.DoubleSide });
+            const card = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.15), face);
+            card.rotation.x = -0.55;
+            carry.add(card);
+          } else {
+            const color = held.color || 0xf2b134;
+            const board = held.cat === "board" || /^board/.test(held.id || "");
+            if (board) {
+              const deck = boardTpl ? boardTpl.clone(true) : makeSki(held.id || "board1", color);
+              deck.scale.setScalar(0.62);
+              deck.rotation.set(-1.05, 0.35, 0.15);
+              carry.add(deck);
+            } else {
+              for (let s = -1; s <= 1; s += 2) {
+                const ski = makeSki(held.id || "ski1", color);
+                ski.scale.setScalar(0.46);
+                ski.position.x = s * 0.045;
+                ski.rotation.z = s * 0.06;
+                carry.add(ski);
+              }
+            }
+          }
+        }
+        carry.visible = true;
+        carry.position.copy(camera.position);
+        carry.quaternion.copy(camera.quaternion);
+        carry.translateX(0.22);
+        carry.translateY(-0.18);
+        carry.translateZ(-0.55);
+      }
       const label = (opts.name || "Прокат").trim() || "Прокат";
       if (label !== clock.name) {
         clock.name = label;
@@ -1445,8 +2943,8 @@
       }
       if (!drive) driver.visible = false;
       swingHallDoors(!!opts.doorsOpen);
-      showRackGear(skiRackModel, opts.rackStock);
-      showRackGear(boardRackModel, opts.boardRackStock);
+      showRackGear(skiRackModel, Array.isArray(opts.rackStockByType) ? opts.rackStockByType : opts.rackStock);
+      showRackGear(boardRackModel, Array.isArray(opts.boardRackStockByType) ? opts.boardRackStockByType : opts.boardRackStock);
       updateRackStock(skiRackModel, opts.rackStockByType);
       updateRackStock(boardRackModel, opts.boardRackStockByType);
       // Рабочий орган: drive.bladeDown плавно опускает ковш ратрака / волокушу.
@@ -1454,7 +2952,10 @@
       bladeT += (bladeTarget - bladeT) * 0.1;
       for (let bi = 0; bi < 5; bi++) {
         const pv = machineBlades[bi];
-        if (pv) pv.rotation.x = (bi === 1 ? 0.34 : -0.4) * bladeT;
+        if (!pv) continue;
+        // У нового снегохода знак оси отвала обратный: −0.4 поднимает нож, 0 опускает.
+        if (bi === 0) pv.rotation.x = -0.4 * (1 - bladeT);
+        else pv.rotation.x = (bi === 1 ? 0.34 : -0.4) * bladeT;
       }
       if (fbBlade) {
         fbBlade.rotation.z = -0.35 - 0.2 * bladeT;
@@ -1486,19 +2987,6 @@
       clouds.children.forEach(function (c, i) {
         c.position.x += 0.006 + i * 0.002;
         if (c.position.x > 34) c.position.x = -34;
-      });
-      // Ambient skiers ride down while the counter is open.
-      skiers.forEach(function (sk, i) {
-        const few = (opts.day || 1) <= 1;
-        sk.visible = opts.phase === "open" && (!few || i === 0);
-        if (!sk.visible) return;
-        sk.userData.p += sk.userData.speed * 0.016;
-        if (sk.userData.p >= 1) sk.userData.p = 0;
-        const p = sk.userData.p;
-        const sx = sk.userData.lane + Math.sin(p * 9 + sk.userData.lane) * 0.25;
-        const sz = -85 + p * 58; // жёлтая полоса: z −85 … −27
-        sk.position.set(sx, snowY(sx, sz), sz);
-        sk.rotation.y = Math.cos(p * 9 + sk.userData.lane) * 0.55;
       });
       // На старте — шайба. Кресла появляются с opts.lift >= 2;
       // без поля уровня безопасный вид — шайба, как в SYNC.md.
@@ -1553,7 +3041,7 @@
       if (typeof opts.groomPct === "number" && opts.groomPct >= 99) slopeReady = true;
       if (groomFullModel) groomFullModel.visible = false;
       if (groomStripModel) groomStripModel.visible = false;
-      if (glowModel) glowModel.visible = slopeReady && !opts.drive;
+      if (glowModel) glowModel.visible = false;
       renderer.render(scene, camera);
     }
 
@@ -1573,17 +3061,34 @@
         pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       }
       raycaster.setFromCamera(pointer, camera);
-      if (center) {
-        const hits = raycaster.intersectObjects(scene.children, true);
-        return hits.length ? kindOf(hits[0].object) : null;
+      function shown(object) {
+        let o = object;
+        while (o) {
+          if (o.visible === false) return false;
+          o = o.parent;
+        }
+        return true;
       }
+      function blocksLook(object) {
+        if (!object.isMesh) return false;
+        const list = Array.isArray(object.material) ? object.material : [object.material];
+        return list.some(function (m) { return m && !m.transparent && m.opacity !== 0; });
+      }
+      function firstKind(hits) {
+        for (let i = 0; i < hits.length; i++) {
+          if (hits[i].distance > 12) continue;
+          if (!shown(hits[i].object)) continue;
+          const found = kindOf(hits[i].object);
+          if (found) return { kind: found.kind, id: found.id, distance: hits[i].distance };
+          if (blocksLook(hits[i].object)) return null;
+        }
+        return null;
+      }
+      if (center) return firstKind(raycaster.intersectObjects(scene.children, true));
       const roots = [injuredRoot, scene];
       for (let r = 0; r < roots.length; r++) {
-        const hits = raycaster.intersectObjects(roots[r].children, true);
-        for (let i = 0; i < hits.length; i++) {
-          const found = kindOf(hits[i].object);
-          if (found) return found;
-        }
+        const found = firstKind(raycaster.intersectObjects(roots[r].children, true));
+        if (found) return found;
       }
       return null;
     }
@@ -1964,12 +3469,29 @@
       }
       pos.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingSphere();
       mesh.position.set(sx, 0, sz);
       mesh.rotation.set(0, 0, 0);
       mesh.scale.set(1, 1, 1);
     }
-    function syncStrips() {
-      for (let i = 0; i < stripPool.length; i++) stripPool[i].visible = false;
+    function syncStrips(list) {
+      const strips = Array.isArray(list) ? list : [];
+      while (stripPool.length < strips.length) {
+        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), stripMat);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 4;
+        stripsRoot.add(mesh);
+        stripPool.push(mesh);
+      }
+      for (let i = 0; i < stripPool.length; i++) {
+        const mesh = stripPool[i];
+        if (i >= strips.length) {
+          mesh.visible = false;
+          continue;
+        }
+        mesh.visible = true;
+        layStrip(mesh, strips[i]);
+      }
     }
     let guideMesh = null;
     let guideKey = "";
@@ -2080,7 +3602,8 @@
 
     function cloudBank() {
       const g = new THREE.Group();
-      const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.85 });
+      // Плотные облака: полупрозрачные шары просвечивали друг сквозь друга.
+      const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
       const spots = [
         [-14, 9.5, -34, 3.2],
         [4, 10.5, -42, 4.1],
@@ -2097,24 +3620,6 @@
         }
         puff.position.set(s[0], s[1], s[2]);
         g.add(puff);
-      });
-      return g;
-    }
-
-    // A guest riding the slope: person + a colored pair on the feet.
-    function slopeSkier(colorHex) {
-      const g = new THREE.Group();
-      const person = makePerson(colorHex, false);
-      person.rotation.x = 0.12;
-      g.add(person);
-      [-1, 1].forEach(function (s) {
-        const plank = new THREE.Mesh(
-          new THREE.BoxGeometry(0.07, 0.02, 1.15),
-          mat(colorHex, { roughness: 0.32 })
-        );
-        plank.position.set(s * 0.1, 0.04, 0.12);
-        plank.castShadow = true;
-        g.add(plank);
       });
       return g;
     }
@@ -2327,17 +3832,38 @@
 
     function snowTexture() {
       const c = document.createElement("canvas");
-      c.width = 128;
-      c.height = 128;
+      c.width = 256;
+      c.height = 256;
       const g = c.getContext("2d");
-      g.fillStyle = "#f4f8fb";
-      g.fillRect(0, 0, 128, 128);
-      g.fillStyle = "#d5e4ef";
-      for (let i = 0; i < 40; i++) g.fillRect(Math.random() * 128, Math.random() * 128, 3, 2);
+      g.fillStyle = "#f2f6fa";
+      g.fillRect(0, 0, 256, 256);
+      // Мягкие холодные и тёплые пятна — микрорельеф снега вместо шума-«крупы».
+      for (let i = 0; i < 90; i++) {
+        const x = Math.random() * 256;
+        const y = Math.random() * 256;
+        const r = 8 + Math.random() * 26;
+        const gr = g.createRadialGradient(x, y, 0, x, y, r);
+        if (Math.random() < 0.5) {
+          gr.addColorStop(0, "rgba(210,226,240,0.34)");
+        } else {
+          gr.addColorStop(0, "rgba(255,255,255,0.5)");
+        }
+        gr.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = gr;
+        g.beginPath();
+        g.arc(x, y, r, 0, 7);
+        g.fill();
+      }
+      // Снежные блёстки.
+      g.fillStyle = "rgba(255,255,255,0.85)";
+      for (let i = 0; i < 170; i++) {
+        g.fillRect(Math.random() * 256, Math.random() * 256, 1.3, 1.3);
+      }
       const t = new THREE.CanvasTexture(c);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(12, 12);
       t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
       return t;
     }
 

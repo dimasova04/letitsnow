@@ -87,6 +87,7 @@
     const now = ctx.currentTime;
     tone(root * Math.pow(2, semi / 12), now, 1.55, "triangle", musicGain, 0.18);
     tone(root / 2, now, 1.7, "sine", musicGain, 0.05);
+    if (padNodes) tone(root * Math.pow(2, semi / 12) * 2, now, 2.4, "sine", musicGain, 0.045);
     step += 1;
   }
 
@@ -122,6 +123,37 @@
     if (running) holdDrone();
   }
 
+  let padNodes = null;
+
+  function holdPad() {
+    if (padNodes || !ctx) return;
+    const root = ROOTS[motifIndex()] / 2;
+    padNodes = [root, root * 1.5, root * 2].map(function (freq, i) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.value = i === 0 ? 0.075 : 0.032;
+      osc.connect(gain);
+      gain.connect(musicGain);
+      osc.start();
+      return { osc: osc, gain: gain };
+    });
+  }
+
+  function releasePad() {
+    if (!padNodes || !ctx) {
+      padNodes = null;
+      return;
+    }
+    const now = ctx.currentTime;
+    padNodes.forEach(function (n) {
+      n.gain.gain.setTargetAtTime(0.0001, now, 0.25);
+      try { n.osc.stop(now + 0.9); } catch (e) { /* already stopped */ }
+    });
+    padNodes = null;
+  }
+
   function start() {
     if (!ensure()) return;
     if (ctx.state === "suspended") ctx.resume();
@@ -130,6 +162,12 @@
     running = true;
     playNote();
     timer = setInterval(playNote, 1900);
+  }
+
+  function menu(on) {
+    start();
+    if (on) holdPad();
+    else releasePad();
   }
 
   let engineGain = null;
@@ -214,6 +252,7 @@
     setMusic: setMusic,
     setSfx: setSfx,
     start: start,
+    menu: menu,
     syncDay: syncDay,
     hum: hum,
     engine: engine,

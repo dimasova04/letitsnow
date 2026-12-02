@@ -16,7 +16,7 @@
   const DAY_GOAL0 = 3;
   const DAY_GOAL_GROW = 2;
   const PASS_HOLD = 24;
-  const RENTAL_HOLD = 20;
+  const RENTAL_HOLD = 36;
   const RENTAL_RUNS = 2;
   const LESSON = 20;
   const HELP_WINDOW = 10;
@@ -41,9 +41,34 @@
   ];
   const GEAR = {};
   GEAR_LIST.forEach(function (g) { GEAR[g.id] = g; });
+  // Steeper gear stays in the shop until these mornings. Boards follow skis.
+  const GEAR_OPEN_DAY = { ski1: 1, board1: 1, ski2: 2, board2: 2, ski3: 5, board3: 5 };
+
+  function gearOpenDay(id) {
+    return GEAR_OPEN_DAY[id] || 1;
+  }
+  function gearUnlocked(state, id) {
+    return (state.day || 1) >= gearOpenDay(id);
+  }
+  function dayPart(state) {
+    if (!state) return "morning";
+    if (state.phase === "shut") return "night";
+    if (state.phase !== "open" || !state.dayClock) return "morning";
+    const left = state.dayLeft > 0 ? state.dayLeft : 0;
+    const t = 1 - left / DAY_OPEN;
+    if (t < 0.25) return "morning";
+    if (t < 0.5) return "day";
+    if (t < 0.75) return "evening";
+    return "night";
+  }
+  function gearLockedText(id) {
+    const g = GEAR[id];
+    const verb = g && g.cat === "ski" ? "откроются" : "откроется";
+    return (g ? g.name : "Эта пара") + " " + verb + " с " + gearOpenDay(id) + "-го дня";
+  }
 
   const LIFTS = [
-    { name: "Верёвка", cap: 4, cost: 0, speed: 1.2 },
+    { name: "Шайба", cap: 1, cost: 0, speed: 1.2 },
     { name: "Бугель", cap: 9, cost: 5600, speed: 1.8 },
     { name: "Кресло", cap: 16, cost: 21000, speed: 2.6 },
     { name: "Гондола", cap: 28, cost: 84000, speed: 3.4 },
@@ -56,6 +81,13 @@
   const LIFT_REPAIR = 100;
   const AUTOSTART_COST = 1800;
   const TUTORIAL_NEED = 5;
+  const LATER_TEXT = "Мы уже работаем над этим, будет в полной версии LET IT SNOW";
+  function gearLater(id) {
+    return id === "ski3" || id === "board3";
+  }
+  function laterNote() {
+    return { type: "nope", text: LATER_TEXT };
+  }
 
   const SHOPS = [
     { name: "Окошко", bonus: 1 },
@@ -196,8 +228,42 @@
     if (machineTune(state) >= MACHINE_UPS) return 0;
     return Math.round(420 * Math.pow(1.55, machineTune(state)) * Math.pow(1.8, machineIndex(state)) * costScale(state));
   }
+  const CARRIER_BASE = 2;
+  const CARRIER_MAX = 12;
+  function carrierCount(state) {
+    const n = state.carriers == null ? CARRIER_BASE : state.carriers;
+    return Math.max(1, Math.min(CARRIER_MAX, n));
+  }
+  function carrierCost(state) {
+    if ((state.lift || 0) > 0) return 0;
+    const n = carrierCount(state);
+    if (n >= CARRIER_MAX) return 0;
+    return Math.round(320 * Math.pow(1.42, n - CARRIER_BASE) * costScale(state));
+  }
+  function buyCarrier(state) {
+    const events = [];
+    ensureModel(state);
+    if ((state.lift || 0) > 0) {
+      events.push({ type: "nope", text: "Шайбы только у стартового подъёмника" });
+      return events;
+    }
+    const cost = carrierCost(state);
+    if (!cost) {
+      events.push({ type: "nope", text: "На линии уже 12 шайб" });
+      return events;
+    }
+    if (state.cash < cost) {
+      events.push({ type: "nope", text: "На шайбу пока не хватает" });
+      return events;
+    }
+    state.cash -= cost;
+    state.carriers = carrierCount(state) + 1;
+    events.push(upgradeEvent("На линии " + state.carriers + " шайб. Мест столько же, когда подъёмник запущен."));
+    return events;
+  }
   function liftCap(state) {
     if (!state.liftRepaired || !state.liftRunning) return 0;
+    if ((state.lift || 0) === 0) return carrierCount(state);
     return LIFTS[state.lift].cap;
   }
   function rackCount(state, cat) {
@@ -207,6 +273,26 @@
       if (g && g.cat === cat) n += 1;
     });
     return n;
+  }
+  // Пять ячеек стойки слева направо: золотой, зелёный, красный, синий, розовый.
+  // Одинаковая модель занимает одну ячейку, число в ней — сколько пар уже стоит.
+  const RACK_SLOT = { ski1: 0, board1: 0, ski2: 1, board2: 1, ski3: 2, board3: 2 };
+  const RACK_COLOR = [0xf2b134, 0x3d8b5f, 0xc4374a, 0x2f6fad, 0xe23e57];
+  function gearColor(id) {
+    const slot = RACK_SLOT[id];
+    return RACK_COLOR[slot == null ? 0 : slot];
+  }
+  function rackSlots(state, cat) {
+    const slots = [0, 0, 0, 0, 0];
+    (state.rack || []).forEach(function (p) {
+      if (p.out) return;
+      const g = GEAR[p.id];
+      if (!g || g.cat !== cat) return;
+      const i = RACK_SLOT[p.id];
+      if (i == null) return;
+      slots[i] += 1;
+    });
+    return slots;
   }
   function awardCups(state) {
     let ski = 0;
@@ -231,7 +317,9 @@
     const drive = !!o.drive;
     if (!drive && g <= 0) return 0;
     const stats = machineStats(state);
-    return stats.speed * stats.width * (1 + 0.42 * g);
+    // One hired groomer should clear a morning slope in a couple of minutes,
+    // not sit on the payroll while the percent barely moves.
+    return stats.speed * stats.width * ((drive ? 1 : 0) + g * 6);
   }
   function groomDuration(state, o) {
     const speed = groomSpeed(state, o || { drive: true, groomers: state.staff.groomers || 0 });
@@ -243,6 +331,10 @@
     if (!(slope > 0)) return 100;
     const left = Math.max(0, state.metersLeft || 0);
     return Math.max(0, Math.min(100, (1 - left / slope) * 100));
+  }
+  // The meter rounds, so 98.5 already reads as 99. That reading is the payout.
+  function slopeReady(state) {
+    return Math.round(groomPct(state)) >= 99;
   }
 
   function weights(resort) {
@@ -272,9 +364,9 @@
       + Math.min(1.6, Math.max(0, stock - 1) * 0.08)
       + state.shop * 0.08
       + Math.min(0.3, (state.rep || 0) * 0.006);
-    const gap = Math.max(1.15, 4.6 / attract);
-    // Day 1 of the first hill is a quiet lane, not a crowd.
-    if ((state.day || 1) <= 1 && (state.resort || 0) === 0) return Math.max(gap, 16);
+    const gap = Math.max(6, 9 / attract);
+    if ((state.resort || 0) === 0 && (state.day || 1) <= 1) return Math.max(gap, 24);
+    if ((state.resort || 0) === 0 && (state.day || 1) <= 3) return Math.max(gap, 18);
     return gap;
   }
 
@@ -357,6 +449,11 @@
     return Math.min(0.28, steep * big * crowd * 0.012);
   }
 
+  function seatCap(state, lift) {
+    const n = lift == null ? (state.lift || 0) : lift;
+    if (n === 0 && (state.lift || 0) === 0) return carrierCount(state);
+    return LIFTS[n].cap;
+  }
   function expectedPeople(state, liftOverride) {
     const ar = 1 / arrivalInterval(state, liftOverride);
     const w = weights(state.resort);
@@ -368,7 +465,7 @@
       n += Math.min(own, demand * g.hold);
     });
     const passDemand = ar * w.pass;
-    const cap = LIFTS[lift].cap;
+    const cap = seatCap(state, lift);
     n += Math.min(cap, passDemand * PASS_HOLD);
     const trainers = state.staff.trainers || 0;
     n += Math.min(trainers, ar * w.trainer * LESSON);
@@ -388,7 +485,7 @@
       gearFlow += served;
       per += served * priceOf(state, "gear", g.id);
     });
-    const passCap = LIFTS[lift].cap / PASS_HOLD;
+    const passCap = seatCap(state, lift) / PASS_HOLD;
     // Every rented pair also buys one lift pass. Pass-only guests share the seats.
     const passFlow = Math.min(passCap, gearFlow + ar * (w.pass || 0));
     per += passFlow * priceOf(state, "pass", null, lift);
@@ -451,7 +548,7 @@
     const door = { x: 0.15 + lane * 0.15, z: -0.6 };
     const base = { x: 15.9 + along, z: -27 };
     const top = { x: 15.9 + along, z: -85 };
-    const cuts = [0, 0.15, 0.32, 0.50, 0.67, 0.85, 1];
+    const cuts = [0, 0.08, 0.44, 0.52, 0.86, 0.93, 1];
     const pts = [door, base, top, base, top, base, door];
     const phases = ["toLift", "up", "down", "up", "down", "back"];
     const runs = [0, 0, 1, 1, 2, 2];
@@ -468,6 +565,28 @@
     r.yaw = dx * dx + dz * dz < 1e-8 ? 0 : Math.atan2(-dx, -dz);
     r.phase = phases[i];
     r.run = runs[i];
+  }
+
+  // Extra climbers stand at the base until a platter is free. Their rental
+  // clock does not advance while they wait, so they do not skip the ride.
+  function seatLiftQueue(state, dt, moved) {
+    const seats = state.liftRunning ? Math.max(1, liftCap(state)) : 1;
+    const movedSet = {};
+    (moved || []).forEach(function (r) { if (r && r.rid != null) movedSet[r.rid] = true; });
+    const climbing = [];
+    state.rentals.forEach(function (r) {
+      if (r.phase === "up") climbing.push(r);
+    });
+    climbing.sort(function (a, b) { return (a.rid || 0) - (b.rid || 0); });
+    for (let i = seats; i < climbing.length; i++) {
+      const r = climbing[i];
+      if (movedSet[r.rid]) r.left += dt;
+      const n = i - seats;
+      r.phase = "waitLift";
+      r.x = 14.15;
+      r.z = -22 - n * 0.8;
+      r.yaw = 0;
+    }
   }
 
   // A fall is a 10-second mark above a guest already skiing the yellow lane.
@@ -514,9 +633,10 @@
     if (state.liftRepaired == null) state.liftRepaired = !!state.liftReady;
     if (state.liftRunning == null) state.liftRunning = !!state.liftReady;
     if (state.liftAutostart == null) state.liftAutostart = false;
+    if (state.carriers == null) state.carriers = CARRIER_BASE;
     if (!Array.isArray(state.boxes)) state.boxes = [];
     if (state.boardsBought == null) state.boardsBought = 0;
-    if (state.groomReward == null) state.groomReward = true;
+    if (state.groomReward == null) state.groomReward = !(state.intro && !state.intro.done);
     state.liftReady = !!(state.liftRepaired && state.liftRunning);
     if (!Array.isArray(state.rack)) {
       state.rack = [];
@@ -534,6 +654,9 @@
         }
       });
     }
+    if (state.hands === undefined) state.hands = null;
+    if (state.till === undefined) state.till = null;
+    if (!Array.isArray(state.returns)) state.returns = [];
     if (!Array.isArray(state.rentals)) state.rentals = [];
     state.rentals.forEach(function (r, i) {
       if (r.color == null) r.color = PAIR_COLORS[i % PAIR_COLORS.length];
@@ -564,6 +687,255 @@
     syncStock(state);
   }
 
+  const SLOT_NAME = ["золотую", "зелёную", "красную", "синюю", "розовую"];
+  function cellName(id) {
+    return SLOT_NAME[RACK_SLOT[id] == null ? 0 : RACK_SLOT[id]];
+  }
+  function passReady(state) {
+    return !!(state.liftRepaired && state.liftRunning);
+  }
+  function orderLines(state) {
+    const guest = state.queue && state.queue[0];
+    if (!guest || state.phase !== "open") return [];
+    if (guest.kind === "trainer") return [{ done: !!guest.leaving, text: "Тренер" }];
+    if (guest.kind === "pass") return [{ done: !!guest.gotPass, text: "Скипас" }];
+    const gear = GEAR[guest.gear];
+    return [
+      { done: !!guest.gotGear, text: gear ? gear.name : "Прокат" },
+      { done: !!guest.gotPass, text: "Скипас" },
+    ];
+  }
+  function needText(state) {
+    return orderLines(state).map(function (line) {
+      return (line.done ? "1" : "0") + "|" + line.text;
+    }).join("\n");
+  }
+  function returnText(state) {
+    const back = state.returns && state.returns[0];
+    if (!back) return "";
+    const gear = GEAR[back.id];
+    return "Возврат\n" + (gear ? gear.name : "прокат");
+  }
+  function layTill(state, guest, events) {
+    let amount = 0;
+    if (guest.kind === "gear" && guest.gotGear) amount += priceOf(state, "gear", guest.gear);
+    if (guest.gotPass || guest.kind === "pass") amount += priceOf(state, "pass");
+    if (guest.kind === "trainer") amount += priceOf(state, "trainer");
+    state.till = { amount: amount, guestId: guest.id };
+    events.push(upgradeEvent("Гость положил " + amount + " ★ на стойку. Заберите деньги."));
+  }
+  function takeRackPair(state, cat) {
+    const events = [];
+    ensureModel(state);
+    if (state.hands) {
+      events.push({ type: "nope", text: "Руки заняты" });
+      return events;
+    }
+    const guest = state.queue[0];
+    if (!guest || guest.kind !== "gear" || guest.gotGear) {
+      events.push({ type: "nope", text: "Сейчас со стойки ничего не берут" });
+      return events;
+    }
+    const gear = GEAR[guest.gear];
+    if (!gear || gear.cat !== cat) {
+      events.push({ type: "nope", text: gear && gear.cat === "board" ? "Гостю нужен сноуборд — правая стойка" : "Гостю нужны лыжи — левая стойка" });
+      return events;
+    }
+    const pair = takePair(state, guest.gear, null);
+    if (!pair) {
+      events.push({ type: "nope", text: "В этой ячейке пусто" });
+      return events;
+    }
+    pair.out = true;
+    syncStock(state);
+    state.hands = { kind: "pair", id: pair.id, color: gearColor(pair.id), cat: gear.cat };
+    events.push(upgradeEvent((gear.cat === "board" ? "Сноуборд" : "Лыжи") + " в руках. Отдайте гостю."));
+    return events;
+  }
+  function giveToGuest(state) {
+    const events = [];
+    ensureModel(state);
+    const guest = state.queue[0];
+    if (!guest || state.phase !== "open") {
+      events.push({ type: "nope", text: "У стойки никого нет" });
+      return events;
+    }
+    if (guest.leaving) {
+      events.push({ type: "nope", text: "Гость уже уходит" });
+      return events;
+    }
+    if (state.till && state.till.guestId === guest.id) {
+      events.push({ type: "nope", text: "Сначала заберите деньги со стойки" });
+      return events;
+    }
+    if (guest.kind === "trainer") {
+      const why = refuseReason(state, guest);
+      if (why) {
+        events.push({ type: "nope", text: why });
+        return events;
+      }
+      layTill(state, guest, events);
+      return events;
+    }
+    const hands = state.hands;
+    if (!hands) {
+      events.push({ type: "nope", text: "Возьмите со стойки то, что отмечено в заказе" });
+      return events;
+    }
+    if (hands.kind === "pair") {
+      if (guest.kind !== "gear" || guest.gotGear || hands.id !== guest.gear) {
+        events.push({ type: "nope", text: "Этому гостю нужно другое" });
+        return events;
+      }
+      guest.gotGear = true;
+      state.hands = null;
+      if (guest.gotPass) {
+        settleGuest(state, events);
+        return events;
+      }
+      if (!state.liftRepaired || !state.liftRunning) {
+        events.push(upgradeEvent("Инвентарь выдан. Запустите подъёмник и отдайте скипас."));
+        return events;
+      }
+      events.push(upgradeEvent("Инвентарь выдан. Теперь скипас. Если шайбы заняты, гость подождёт в очереди."));
+      return events;
+    }
+    if (hands.kind === "pass") {
+      const wantsPass = (guest.kind === "pass" || guest.kind === "gear") && !guest.gotPass;
+      if (!wantsPass) {
+        events.push({ type: "nope", text: "Этому гостю скипас не нужен" });
+        return events;
+      }
+      if (!passReady(state)) {
+        events.push({ type: "nope", text: "Подъёмник не запущен. Карточка осталась в руках." });
+        return events;
+      }
+      guest.gotPass = true;
+      state.hands = null;
+      if (guest.kind === "gear" && !guest.gotGear) {
+        events.push(upgradeEvent("Скипас выдан. Теперь инвентарь со стойки."));
+        return events;
+      }
+      settleGuest(state, events);
+      return events;
+    }
+    events.push({ type: "nope", text: "Это нужно положить на стойку" });
+    return events;
+  }
+  function takePassCard(state) {
+    const events = [];
+    ensureModel(state);
+    if (state.hands) {
+      events.push({ type: "nope", text: "Руки заняты" });
+      return events;
+    }
+    const guest = state.queue[0];
+    const wants = guest && !guest.leaving && !guest.gotPass && (guest.kind === "pass" || guest.kind === "gear");
+    if (!wants) {
+      events.push({ type: "nope", text: "Карточка пока не нужна" });
+      return events;
+    }
+    state.hands = { kind: "pass" };
+    events.push(upgradeEvent("Скипас в руках. Отдайте гостю."));
+    return events;
+  }
+  function settleGuest(state, events) {
+    const guest = state.queue[0];
+    if (!guest) return;
+    let amount = 0;
+    if (guest.kind === "gear" && guest.gotGear) amount += priceOf(state, "gear", guest.gear);
+    if (guest.gotPass || guest.kind === "pass") amount += priceOf(state, "pass");
+    if (guest.kind === "trainer") amount += priceOf(state, "trainer");
+    guest.leaving = true;
+    guest.leaveIn = 0.85;
+    guest.pay = amount;
+    state.till = null;
+    events.push(upgradeEvent("Список закрыт. Гость уходит, в кассе будет +" + amount + " ★."));
+  }
+  function cashOutGuest(state, events) {
+    const guest = state.queue[0];
+    if (!guest) return;
+    const amount = pay(state, guest.pay || 0, events);
+    state.till = null;
+    state.queue.shift();
+    if (guest.kind === "gear" && guest.gotGear) {
+      const gear = GEAR[guest.gear];
+      const rental = {
+        id: guest.gear,
+        rid: state.nextId++,
+        cat: gear.cat,
+        left: RENTAL_HOLD,
+        color: gearColor(guest.gear),
+        lane: ((state.nextId % 5) - 2) * 0.55,
+      };
+      placeRental(rental);
+      state.rentals.push(rental);
+    }
+    if (guest.gotPass) state.passes.push(PASS_HOLD);
+    if (guest.kind === "trainer") state.lessons.push(LESSON);
+    events.push({ type: "sale", text: "Гость ушёл. В кассе +" + amount + " ★", amount: amount, kind: guest.kind });
+  }
+  function takeTill(state) {
+    const events = [];
+    ensureModel(state);
+    const guest = state.queue[0];
+    if (!state.till || !guest || guest.id !== state.till.guestId) {
+      events.push({ type: "nope", text: "На стойке нет денег" });
+      return events;
+    }
+    const amount = pay(state, state.till.amount, events);
+    state.till = null;
+    state.queue.shift();
+    if (guest.kind === "gear" && guest.gotGear) {
+      const gear = GEAR[guest.gear];
+      const rental = {
+        id: guest.gear,
+        rid: state.nextId++,
+        cat: gear.cat,
+        left: RENTAL_HOLD,
+        color: gearColor(guest.gear),
+        lane: ((state.nextId % 5) - 2) * 0.55,
+      };
+      placeRental(rental);
+      state.rentals.push(rental);
+    }
+    if (guest.gotPass) state.passes.push(PASS_HOLD);
+    if (guest.kind === "trainer") state.lessons.push(LESSON);
+    events.push({ type: "sale", text: "Забрали " + amount + " ★ со стойки", amount: amount, kind: guest.kind });
+    return events;
+  }
+  function takeReturn(state) {
+    const events = [];
+    ensureModel(state);
+    if (state.hands) {
+      events.push({ type: "nope", text: "Руки заняты" });
+      return events;
+    }
+    if (!state.returns.length) {
+      events.push({ type: "nope", text: "Возврата нет" });
+      return events;
+    }
+    const back = state.returns.shift();
+    const gear = GEAR[back.id];
+    state.hands = { kind: "return", id: back.id, color: gearColor(back.id), cat: back.cat || (gear && gear.cat) || "ski" };
+    events.push(upgradeEvent((state.hands.cat === "board" ? "Сноуборд" : "Лыжи") + " в руках. Положите в " + cellName(back.id) + " ячейку."));
+    return events;
+  }
+  function shelveHands(state) {
+    const events = [];
+    ensureModel(state);
+    const hands = state.hands;
+    if (!hands || (hands.kind !== "return" && hands.kind !== "pair")) {
+      events.push({ type: "nope", text: "В руках нет инвентаря" });
+      return events;
+    }
+    releasePair(state, hands.id, null);
+    const gear = GEAR[hands.id];
+    state.hands = null;
+    events.push(upgradeEvent((gear ? gear.name : "Пара") + " в " + cellName(hands.id) + " ячейке"));
+    return events;
+  }
+
   function dayOneRequest(state, rng) {
     const free = [];
     (state.rack || []).forEach(function (p) {
@@ -589,7 +961,26 @@
 
   function rollRequest(state, rng) {
     if ((state.day || 1) <= 1 && (state.resort || 0) === 0) return dayOneRequest(state, rng);
+    if ((state.day || 1) <= 3 && (state.resort || 0) === 0) {
+      const free = [];
+      (state.rack || []).forEach(function (p) {
+        if (!p.out && gearUnlocked(state, p.id)) free.push(p);
+      });
+      const roll = rng();
+      if (free.length && roll < 0.74) {
+        const pair = free[Math.floor(rng() * free.length)];
+        return { kind: "gear", id: pair.id, color: pair.color };
+      }
+      if (roll < 0.92 || !(state.staff.trainers > 0)) return { kind: "pass" };
+      return { kind: "trainer" };
+    }
     const w = weights(state.resort);
+    GEAR_LIST.forEach(function (g) {
+      if (!gearUnlocked(state, g.id)) w[g.id] = 0;
+    });
+    let sum = 0;
+    Object.keys(w).forEach(function (k) { sum += w[k]; });
+    if (sum > 0) Object.keys(w).forEach(function (k) { w[k] /= sum; });
     let x = rng();
     const keys = Object.keys(w);
     for (let i = 0; i < keys.length; i++) {
@@ -607,7 +998,11 @@
   function refuseReason(state, guest) {
     if (guest.kind === "gear") {
       const own = state.pairs[guest.gear] || 0;
-      const out = state.out[guest.gear] || 0;
+      let out = state.out[guest.gear] || 0;
+      if (guest.gotGear) out -= 1;
+      const held = state.hands;
+      if (held && held.kind === "pair" && held.id === guest.gear) out -= 1;
+      if (out < 0) out = 0;
       if (own <= 0) return "Таких нет в прокате";
       if (out >= own) return "Все пары на склоне";
       return "";
@@ -615,18 +1010,48 @@
     if (guest.kind === "pass") {
       if (!state.liftRepaired) return "Подъёмник не работает";
       if (!state.liftRunning) return "Подъёмник ещё не запущен";
-      if (state.passes.length >= liftCap(state)) return "Мест на подъёмнике нет";
       return "";
     }
     if ((state.staff.trainers || 0) <= 0) return "Тренера нет";
     if (state.lessons.length >= state.staff.trainers) return "Тренер занят";
     return "";
   }
+  function refuseFront(state) {
+    const events = [];
+    ensureModel(state);
+    const guest = state.queue[0];
+    if (!guest || guest.leaving || state.phase !== "open") {
+      events.push({ type: "nope", text: "Отказывать некому" });
+      return events;
+    }
+    const why = refuseReason(state, guest);
+    if (!why) {
+      events.push({ type: "nope", text: "Этому гостю есть что выдать" });
+      return events;
+    }
+    if (guest.gotGear) releasePair(state, guest.gear, null);
+    state.queue.shift();
+    if (state.till && state.till.guestId === guest.id) state.till = null;
+    events.push({ type: "refuse", text: why + ". Гость ушёл." });
+    return events;
+  }
+  function sleepNight(state) {
+    const events = [];
+    ensureModel(state);
+    if (state.phase !== "shut") {
+      events.push({ type: "nope", text: "Сначала закройте магазин и лягте на кровать" });
+      return events;
+    }
+    startMorning(state, events, false);
+    events.push(upgradeEvent("Ночь прошла. Раскатайте трассу."));
+    return events;
+  }
 
   function serveFront(state, events) {
     ensureModel(state);
     if (!state.queue.length || state.phase !== "open") return false;
     const guest = state.queue[0];
+    if (guest.leaving) return false;
     if (guest.kind === "gear") {
       const want = guest.color == null ? null : guest.color;
       let pair = takePair(state, guest.gear, want);
@@ -675,15 +1100,15 @@
       state.rentals.push(rental);
       const gearAmount = pay(state, priceOf(state, "gear", guest.gear), events);
       let passAmount = 0;
-      if (state.liftRepaired && state.liftRunning && state.passes.length < liftCap(state)) {
+      if (state.liftRepaired && state.liftRunning) {
         state.passes.push(PASS_HOLD);
         passAmount = pay(state, priceOf(state, "pass"), events);
       }
       const amount = gearAmount + passAmount;
-      const passText = passAmount ? ", пропуск +" + passAmount + " ★" : "";
+      const passText = passAmount ? " и карточку скипасса" : "";
       events.push({
         type: "sale",
-        text: guest.name + " +" + gearAmount + " ★" + passText,
+        text: "Приняли " + amount + " ★. Выдали " + guest.name.toLowerCase() + passText,
         amount: amount,
         kind: "gear",
         color: pair.color,
@@ -700,7 +1125,7 @@
     if (guest.kind === "pass") {
       state.passes.push(PASS_HOLD);
       const amount = pay(state, priceOf(state, "pass"), events);
-      events.push({ type: "sale", text: "Пропуск +" + amount + " ★", amount: amount, kind: "pass" });
+      events.push({ type: "sale", text: "Приняли " + amount + " ★. Карточка скипасса из коробки.", amount: amount, kind: "pass" });
       return true;
     }
     state.lessons.push(LESSON);
@@ -717,17 +1142,25 @@
     state.injuries = [];
     const wage = dailyWage(state);
     let working = 0;
+    let prepaid = state.groomersPrepaid || 0;
     const hired = state.staff.groomers || 0;
     for (let i = 0; i < hired; i++) {
-      if (state.cash >= wage) {
+      if (prepaid > 0) {
+        prepaid -= 1;
+        working += 1;
+      } else if (state.cash >= wage) {
         state.cash -= wage;
         working += 1;
       }
     }
+    state.groomersPrepaid = 0;
     state.groomersWorking = working;
     state.wageDue = wage;
     state.liftRunning = !!(state.liftAutostart && state.liftRepaired);
     state.liftReady = !!(state.liftRepaired && state.liftRunning);
+    state.dayLeft = DAY_OPEN;
+    state.dayClock = true;
+    state.nightSent = false;
     if (events) {
       const liftLine = state.liftRunning
         ? " Подъёмник запустился сам."
@@ -748,6 +1181,7 @@
     state.metersLeft = 0;
     state.phase = "open";
     state.dayLeft = DAY_OPEN;
+    state.dayClock = true;
     state.spawnIn = 2.4;
     events.push({ type: "open", text: "Склон готов. Касса открыта." });
   }
@@ -755,10 +1189,12 @@
   // Once per save: 1000 stars when the slope first reaches 99%.
   // The 100-star repair is a separate trip outside, and it does not repeat.
   function payFirstGroom(state, events) {
-    if (state.groomReward) return;
+    const introOpen = !!(state.intro && !state.intro.done);
+    const neverLanded = introOpen && (state.cash || 0) === 0;
+    if (state.groomReward && !neverLanded) return;
     state.groomReward = true;
     state.cash += GROOM_REWARD;
-    events.push(upgradeEvent("Склон готов. В кассе 1000 ★."));
+    events.push(upgradeEvent("Склон готов к запуску. В кассе 1000 ★."));
   }
 
   function repairLift(state) {
@@ -788,7 +1224,7 @@
     }
     state.liftRunning = true;
     state.liftReady = true;
-    events.push(upgradeEvent("Подъёмник «" + LIFTS[0].name + "» запущен."));
+    events.push(upgradeEvent("Подъёмник «" + LIFTS[state.lift || 0].name + "» запущен."));
     return events;
   }
 
@@ -830,22 +1266,41 @@
       if (state.injuries[i].left <= 0) state.injuries.splice(i, 1);
     }
 
+    const climbed = [];
     for (let i = state.rentals.length - 1; i >= 0; i--) {
       const r = state.rentals[i];
       const down = (state.injuries || []).some(function (inj) { return inj.rid != null && inj.rid === r.rid; });
-      if (!down) r.left -= dt;
+      if (!down && r.phase !== "waitLift") {
+        r.left -= dt;
+        climbed.push(r);
+      }
       placeRental(r);
       if (r.left <= 0) {
         state.rentals.splice(i, 1);
-        releasePair(state, r.id, r.color);
-        events.push({
-          type: "return",
-          text: r.cat === "board" ? "Сноуборд вернулся" : "Лыжи вернулись",
-          id: r.id,
-          color: r.color,
-        });
+        if (opts.handReturn) {
+          state.returns.push({ id: r.id, color: r.color, cat: r.cat, token: state.nextId++ });
+          if (state.returns.length > 3) {
+            const extra = state.returns.shift();
+            releasePair(state, extra.id, extra.color);
+          }
+          events.push({
+            type: "return",
+            text: (r.cat === "board" ? "Сноуборд" : "Лыжи") + " вернулись сбоку. Заберите их.",
+            id: r.id,
+            color: r.color,
+          });
+        } else {
+          releasePair(state, r.id, r.color);
+          events.push({
+            type: "return",
+            text: r.cat === "board" ? "Сноуборд вернулся" : "Лыжи вернулись",
+            id: r.id,
+            color: r.color,
+          });
+        }
       }
     }
+    seatLiftQueue(state, dt, climbed);
     for (let i = state.passes.length - 1; i >= 0; i--) {
       state.passes[i] -= dt;
       if (state.passes[i] <= 0) state.passes.splice(i, 1);
@@ -855,7 +1310,20 @@
       if (state.lessons[i] <= 0) state.lessons.splice(i, 1);
     }
 
+    if (state.phase === "shut") return events;
+
     if (state.phase === "groom") {
+      const wageNow = dailyWage(state);
+      while ((state.groomersWorking || 0) < (state.staff.groomers || 0)) {
+        if ((state.groomersPrepaid || 0) > 0) {
+          state.groomersPrepaid -= 1;
+          state.groomersWorking += 1;
+        } else if (state.cash >= wageNow) {
+          state.cash -= wageNow;
+          state.groomersWorking += 1;
+          events.push(upgradeEvent("Ратракчик выехал на склон. −" + wageNow + " ★"));
+        } else break;
+      }
       const areaRate = groomSpeed(state, {
         drive: !!opts.drive,
         groomers: state.groomersWorking || 0,
@@ -866,10 +1334,10 @@
         const spatialLeft = slopeMeters(state) * (1 - covered);
         if (spatialLeft < state.metersLeft) state.metersLeft = spatialLeft;
       }
-      if (state.metersLeft <= slopeMeters(state) * 0.01) {
+      if (slopeReady(state)) {
+        state.metersLeft = 0;
         payFirstGroom(state, events);
-        if (opts.holdClosed) state.metersLeft = 0;
-        else openCounter(state, events);
+        if (!opts.holdClosed) openCounter(state, events);
       }
       return events;
     }
@@ -921,21 +1389,38 @@
     }
 
     state.dayLeft -= dt;
+    if (dayPart(state) === "night") {
+      if (!state.nightSent) {
+        state.nightSent = true;
+        sendGuestsHome(state, events);
+        events.push(upgradeEvent("Ночь. Клиентов больше нет. Закройте магазин и ложитесь спать."));
+      }
+    }
     if (state.dayLeft <= 0) {
       startMorning(state, events, false);
       return events;
     }
 
     state.spawnIn -= dt;
-    if (state.phase === "open" && state.spawnIn <= 0) {
+    if (state.phase === "open" && dayPart(state) !== "night" && state.spawnIn <= 0) {
       if (state.queue.length < 4) pushCustomer(state, rollRequest(state, rng));
       state.spawnIn = arrivalInterval(state) * (0.78 + rng() * 0.44);
     }
 
     for (let i = state.queue.length - 1; i >= 0; i--) {
+      if (state.queue[i].leaving) {
+        state.queue[i].leaveIn -= dt;
+        if (state.queue[i].leaveIn <= 0 && i === 0) cashOutGuest(state, events);
+        continue;
+      }
       state.queue[i].wait -= dt;
       if (state.queue[i].wait <= 0) {
+        const gone = state.queue[i];
         state.queue.splice(i, 1);
+        if (gone.gotGear && !(state.hands && state.hands.kind === "pair" && state.hands.id === gone.gear)) {
+          releasePair(state, gone.gear, null);
+        }
+        if (state.till && state.till.guestId === gone.id) state.till = null;
         events.push({ type: "leave", text: "Гость ушёл" });
       }
     }
@@ -977,6 +1462,14 @@
     ensureModel(state);
     const g = GEAR[id];
     if (!g) return events;
+    if (gearLater(id)) {
+      events.push(laterNote());
+      return events;
+    }
+    if (!gearUnlocked(state, id)) {
+      events.push({ type: "nope", text: gearLockedText(id) });
+      return events;
+    }
     const own = gearOwned(state, id);
     if (own >= PAIR_CAP) {
       events.push({ type: "nope", text: "Больше пар не помещается" });
@@ -990,7 +1483,7 @@
     state.cash -= cost;
     state.boxes.push({
       id: id,
-      color: PAIR_COLORS[(state.rack.length + state.boxes.length) % PAIR_COLORS.length],
+      color: gearColor(id),
     });
     if (g.cat === "ski") state.skisBought += 1;
     else state.boardsBought = (state.boardsBought || 0) + 1;
@@ -1038,6 +1531,14 @@
     let total = 0;
     for (let i = 0; i < list.length; i++) {
       const id = list[i];
+      if (gearLater(id)) {
+        events.push(laterNote());
+        return events;
+      }
+      if (!gearUnlocked(state, id)) {
+        events.push({ type: "nope", text: gearLockedText(id) });
+        return events;
+      }
       const owned = gearOwned(state, id) + (seen[id] || 0);
       if (owned >= PAIR_CAP) {
         events.push({ type: "nope", text: "Больше пар не помещается" });
@@ -1051,35 +1552,34 @@
       return events;
     }
     state.cash -= total;
-    const skiItems = [];
-    const boardItems = [];
+    state.nextBox = state.nextBox || 1;
+    let skiN = 0;
+    let boardN = 0;
     list.forEach(function (id) {
       const g = GEAR[id];
-      const item = {
-        id: id,
-        color: PAIR_COLORS[(state.rack.length + skiItems.length + boardItems.length) % PAIR_COLORS.length],
-      };
-      if (g.cat === "board") boardItems.push(item);
-      else skiItems.push(item);
-      if (g.cat === "ski") state.skisBought += 1;
-      else state.boardsBought = (state.boardsBought || 0) + 1;
-    });
-    state.nextBox = state.nextBox || 1;
-    function pushBox(cat, items) {
-      if (!items.length) return;
+      const item = { id: id, color: gearColor(id) };
       state.boxes.push({
         uid: state.nextBox++,
-        cat: cat,
-        items: items,
-        color: items[0].color,
+        cat: g.cat,
+        id: id,
+        items: [item],
+        color: item.color,
         held: false,
         dropped: false,
       });
-    }
-    pushBox("ski", skiItems);
-    pushBox("board", boardItems);
+      if (g.cat === "ski") {
+        skiN += 1;
+        state.skisBought += 1;
+      } else {
+        boardN += 1;
+        state.boardsBought = (state.boardsBought || 0) + 1;
+      }
+    });
     checkAchievements(state, events);
-    events.push(upgradeEvent("Заказ на столе: " + (skiItems.length ? "лыжи" : "") + (skiItems.length && boardItems.length ? " и " : "") + (boardItems.length ? "сноуборды" : "")));
+    const parts = [];
+    if (skiN) parts.push("лыжи × " + skiN);
+    if (boardN) parts.push("сноуборды × " + boardN);
+    events.push(upgradeEvent("Заказ на столе: " + parts.join(" и ") + ". На стойку — по одной паре."));
     return events;
   }
 
@@ -1092,12 +1592,20 @@
       return events;
     }
     const box = state.boxes[i];
-    boxItems(box).forEach(function (p) {
-      state.rack.push({ id: p.id, color: p.color, out: false });
-    });
-    state.boxes.splice(i, 1);
+    const items = boxItems(box);
+    if (!items.length) {
+      state.boxes.splice(i, 1);
+      events.push({ type: "nope", text: "Коробка пустая" });
+      return events;
+    }
+    const p = items[0];
+    state.rack.push({ id: p.id, color: gearColor(p.id), out: false });
+    if (items.length > 1 && Array.isArray(box.items)) box.items = items.slice(1);
+    else state.boxes.splice(i, 1);
     syncStock(state);
-    events.push(upgradeEvent(box.cat === "board" ? "Сноуборды на стойке" : "Лыжи на стойке"));
+    const g = GEAR[p.id];
+    const here = rackSlots(state, g && g.cat === "board" ? "board" : "ski").reduce(function (a, b) { return a + b; }, 0);
+    events.push(upgradeEvent((g && g.cat === "board" ? "Сноуборд" : "Лыжи") + " на стойке · " + here + " одного цвета"));
     return events;
   }
 
@@ -1142,20 +1650,7 @@
   function buyMachine(state) {
     const events = [];
     ensureModel(state);
-    if (machineIndex(state) >= MACHINE.length - 1) {
-      events.push({ type: "nope", text: "Ратрак уже топовый" });
-      return events;
-    }
-    const cost = machineCost(state);
-    if (state.cash < cost) {
-      events.push({ type: "nope", text: "На ратрак не хватает" });
-      return events;
-    }
-    state.cash -= cost;
-    state.machine = machineIndex(state) + 1;
-    state.machineUp = 0;
-    const bought = MACHINE[state.machine];
-    events.push(upgradeEvent(bought.name + " на ходу"));
+    events.push(laterNote());
     return events;
   }
 
@@ -1182,6 +1677,10 @@
 
   function hire(state, job) {
     const events = [];
+    if (job === "trainers" || job === "sellers") {
+      events.push(laterNote());
+      return events;
+    }
     if (!STAFF_CAP[job]) return events;
     if ((state.staff[job] || 0) >= STAFF_CAP[job]) {
       events.push({ type: "nope", text: "Больше людей не нужно" });
@@ -1192,20 +1691,26 @@
       events.push({ type: "nope", text: "На найм не хватает" });
       return events;
     }
+    const wage = job === "groomers" ? dailyWage(state) : 0;
+    if (job === "groomers" && state.cash < wage) {
+      events.push({ type: "nope", text: "На ратракчика не хватает " + wage + " ★" });
+      return events;
+    }
     state.cash -= cost;
+    if (wage) state.cash -= wage;
     state.staff[job] += 1;
     if (job === "groomers" && state.phase === "groom") {
-      const wage = dailyWage(state);
-      if (state.cash >= wage) {
-        state.cash -= wage;
-        state.groomersWorking = (state.groomersWorking || 0) + 1;
-      }
+      state.groomersWorking = (state.groomersWorking || 0) + 1;
+    } else if (job === "groomers") {
+      state.groomersPrepaid = (state.groomersPrepaid || 0) + 1;
     }
     const names = {
       sellers: "Продавец за стойкой",
       trainers: "Тренер вышел на склон",
       rescuers: "Спасатель на снегоходе",
-      groomers: "Ратракчик выходит каждое утро · " + dailyWage(state) + " ★/день",
+      groomers: state.phase === "groom"
+        ? "Ратракчик на склоне. −" + wage + " ★"
+        : "Ратракчик выйдет завтра утром. −" + wage + " ★ уже списаны",
     };
     events.push(upgradeEvent(names[job]));
     return events;
@@ -1216,9 +1721,43 @@
     if (!state.staff[job]) return events;
     state.staff[job] -= 1;
     if (job === "groomers") {
-      state.groomersWorking = Math.min(state.groomersWorking || 0, state.staff.groomers);
+      const hired = state.staff.groomers;
+      if ((state.groomersWorking || 0) > hired) state.groomersWorking = hired;
+      const room = Math.max(0, hired - (state.groomersWorking || 0));
+      if ((state.groomersPrepaid || 0) > room) state.groomersPrepaid = room;
     }
     events.push({ type: "upgrade", text: "Смена снята" });
+    return events;
+  }
+  function sendGuestsHome(state, events) {
+    events = events || [];
+    ensureModel(state);
+    const pending = (state.queue || []).slice();
+    state.queue = [];
+    pending.forEach(function (gone) {
+      if (gone && gone.leaving) {
+        state.queue = [gone];
+        cashOutGuest(state, events);
+      } else if (gone && gone.gotGear && gone.gear) {
+        releasePair(state, gone.gear, null);
+      }
+    });
+    if (state.till && state.till.amount) pay(state, state.till.amount, events);
+    state.queue = [];
+    state.till = null;
+    return events;
+  }
+  function parkCounter(state) {
+    const events = sendGuestsHome(state, []);
+    if (state.hands && (state.hands.kind === "pair" || state.hands.kind === "return") && state.hands.id) {
+      releasePair(state, state.hands.id, null);
+    }
+    (state.returns || []).forEach(function (back) {
+      if (back && back.id) releasePair(state, back.id, null);
+    });
+    state.hands = null;
+    state.returns = [];
+    syncStock(state);
     return events;
   }
 
@@ -1248,6 +1787,7 @@
       earned: state.earned,
       rep: state.rep,
       skisBought: state.skisBought,
+      boardsBought: state.boardsBought,
       rescues: state.rescues,
       ach: state.ach,
       nextId: state.nextId,
@@ -1261,6 +1801,7 @@
     state.earned = keep.earned;
     state.rep = keep.rep;
     state.skisBought = keep.skisBought;
+    state.boardsBought = keep.boardsBought || 0;
     state.rescues = keep.rescues;
     state.ach = keep.ach;
     state.nextId = keep.nextId;
@@ -1275,6 +1816,12 @@
     state.metersLeft = slopeMeters(state);
     state.phase = "groom";
     state.groomersWorking = 0;
+    state.groomersPrepaid = 0;
+    state.hands = null;
+    state.till = null;
+    state.returns = [];
+    state.queue = [];
+    state.carriers = CARRIER_BASE;
     events.push({
       type: "upgrade",
       text: RESORTS[next].name + " · бонус ×" + networkMult(next).toFixed(2),
@@ -1297,6 +1844,7 @@
     if (action.type === "lift-start") return repairOrStart(state);
     if (action.type === "autostart") return buyAutostart(state);
     if (action.type === "lift") return buyLift(state);
+    if (action.type === "carriers") return buyCarrier(state);
     if (action.type === "shop") return buyShop(state);
     if (action.type === "machine") return buyMachine(state);
     if (action.type === "tune") return buyTune(state);
@@ -1312,6 +1860,7 @@
       options.push({ pb: pb, action: action, cost: cost });
     }
     GEAR_LIST.forEach(function (g) {
+      if (gearLater(g.id) || !gearUnlocked(state, g.id)) return;
       const own = gearOwned(state, g.id);
       if (own >= PAIR_CAP) return;
       const cost = pairCost(state, g.id);
@@ -1340,20 +1889,6 @@
       const extra = next - earnRate(state);
       if (extra > 0.02) consider(cost / extra, { type: "shop" }, cost);
     }
-    if (state.machine < MACHINE.length - 1) {
-      const g0 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
-      const saved = state.machine;
-      const savedUp = state.machineUp;
-      state.machine = machineIndex(state) + 1;
-      state.machineUp = 0;
-      const g1 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
-      state.machine = saved;
-      state.machineUp = savedUp;
-      const day = DAY_OPEN + g0;
-      const extra = earnRate(state) * Math.max(0, g0 - g1) / day;
-      const cost = machineCost(state);
-      if (extra > 0.01) consider(cost / extra, { type: "machine" }, cost);
-    }
     if (tuneCost(state) > 0) {
       const g0 = groomDuration(state, { drive: true, groomers: state.staff.groomers || 0 });
       const savedUp = state.machineUp || 0;
@@ -1364,15 +1899,6 @@
       const extra = earnRate(state) * Math.max(0, g0 - g1) / day;
       const cost = tuneCost(state);
       if (extra > 0.01) consider(cost / extra, { type: "tune" }, cost);
-    }
-    if ((state.staff.trainers || 0) < STAFF_CAP.trainers) {
-      const cost = hireCost(state, "trainers");
-      const saved = state.staff.trainers;
-      state.staff.trainers += 1;
-      const next = earnRate(state);
-      state.staff.trainers = saved;
-      const extra = next - earnRate(state);
-      if (extra > 0.02) consider(cost / extra, { type: "hire", job: "trainers" }, cost);
     }
     if ((state.staff.rescuers || 0) < STAFF_CAP.rescuers) {
       const cost = hireCost(state, "rescuers");
@@ -1391,13 +1917,6 @@
       if (options[j].pb <= 2400 && options[j].cost <= state.cash && state.cash - options[j].cost >= 80) {
         return options[j].action;
       }
-    }
-    if ((state.staff.sellers || 0) < 1 && state.earnedHere > 2400) {
-      const cost = hireCost(state, "sellers");
-      if (state.cash >= cost + 200) return { type: "hire", job: "sellers" };
-    }
-    if (state.machine < MACHINE.length - 1 && state.earnedHere > 4200 * costScale(state) * (state.machine + 1) && state.cash >= machineCost(state) + 250) {
-      return { type: "machine" };
     }
     if ((state.staff.groomers || 0) < 1 && state.earnedHere > 6500 && state.cash >= dailyWage(state) * 4) {
       return { type: "hire", job: "groomers" };
@@ -1466,6 +1985,9 @@
         rent: priceOf(state, "gear", g.id),
         cost: pairCost(state, g.id),
         cap: PAIR_CAP,
+        openDay: gearOpenDay(g.id),
+        later: gearLater(g.id),
+        locked: !gearLater(g.id) && !gearUnlocked(state, g.id),
       };
     });
     return {
@@ -1488,6 +2010,10 @@
       autostartCost: state.liftAutostart ? 0 : AUTOSTART_COST,
       liftRepair: LIFT_REPAIR,
       liftCost: state.liftRepaired ? nextLiftCost(state) : 0,
+      carriers: carrierCount(state),
+      seats: (state.lift || 0) === 0 ? carrierCount(state) : LIFTS[state.lift].cap,
+      carrierCost: carrierCost(state),
+      carrierMax: CARRIER_MAX,
       moveCost: moveCost(state),
       boxes: (state.boxes || []).map(function (b) { return { id: b.id, color: b.color }; }),
       awards: awardCups(state),
@@ -1533,6 +2059,37 @@
       if (!cond) errors.push(msg);
     }
 
+    assert(LIFTS[0].name === "Шайба" && LIFTS[0].cap === 1, "starter lift is a one-seat platter");
+    const lockedGear = freshState();
+    lockedGear.cash = 100000;
+    const blocked = buyPair(lockedGear, "ski3");
+    assert(blocked.some(function (e) { return e.type === "nope"; }), "sports skis stay closed on day 1");
+    assert(lockedGear.cash === 100000, "a locked order does not charge");
+    lockedGear.day = 5;
+    const sportsBuy = buyPair(lockedGear, "ski3");
+    assert(sportsBuy.some(function (e) { return e.type === "nope" && e.text === LATER_TEXT; }), "sports skis wait for the full version");
+    assert(lockedGear.cash === 100000, "a later pair does not charge");
+    const kept = freshState();
+    kept.phase = "open";
+    kept.dayClock = true;
+    kept.dayLeft = 0.2;
+    kept.cash = 5000;
+    kept.carriers = 7;
+    kept.lift = 1;
+    kept.liftRepaired = true;
+    kept.liftAutostart = true;
+    kept.machine = 0;
+    kept.machineUp = 2;
+    kept.shop = 1;
+    kept.staff.groomers = 1;
+    const stockBefore = kept.pairs.ski1;
+    tick(kept, 1, { serve: false, rng: makeRng(9) });
+    assert(kept.day === 2, "the night rolls into the next morning");
+    assert(kept.carriers === 7, "bought platters stay on the line");
+    assert(kept.lift === 1 && kept.liftAutostart, "the lift purchase stays");
+    assert(kept.machineUp === 2 && kept.shop === 1, "tune and shop stay");
+    assert(kept.pairs.ski1 === stockBefore && kept.staff.groomers === 1, "stock and staff stay hired");
+
     const closed = freshState();
     tick(closed, 5, { drive: false, serve: true, rng: makeRng(2) });
     assert(closed.earned === 0, "groom blocks income");
@@ -1554,10 +2111,10 @@
     const busy = serve(open);
     assert(busy.some(function (e) { return e.type === "refuse"; }), "refuse when all out");
     assert(open.rentals[0] && PAIR_COLORS.indexOf(open.rentals[0].color) >= 0, "issued pair carries a palette color");
-    tick(open, 31, { serve: false, rng: makeRng(3) });
+    tick(open, RENTAL_HOLD + 12, { serve: false, rng: makeRng(3) });
     assert(open.out.ski1 === 0, "return frees the pair");
     GEAR_LIST.forEach(function (g) {
-      assert(g.hold === RENTAL_HOLD, g.id + " rental lasts 20 seconds");
+      assert(g.hold === RENTAL_HOLD, g.id + " rental uses the shared clock");
     });
     const trip = freshState();
     trip.phase = "open";
@@ -1565,17 +2122,17 @@
     trip.liftReady = true;
     forceCustomer(trip, { kind: "gear", id: "ski1" });
     serve(trip);
-    assert(trip.rentals[0] && trip.rentals[0].left === RENTAL_HOLD && trip.rentals[0].phase === "toLift", "a rental starts at the door for 20 seconds");
+    assert(trip.rentals[0] && trip.rentals[0].left === RENTAL_HOLD && trip.rentals[0].phase === "toLift", "a rental starts at the door");
     const doorZ = trip.rentals[0].z;
     tick(trip, 2, { serve: false, rng: makeRng(4) });
     assert(trip.rentals[0].phase === "toLift" && trip.rentals[0].z < doorZ, "the guest walks straight to the lift");
-    tick(trip, 6, { serve: false, rng: makeRng(4) });
+    tick(trip, 16, { serve: false, rng: makeRng(4) });
     assert(trip.rentals[0].run === 1 && trip.rentals[0].phase === "down", "the first run is downhill");
     assert(trip.rentals[0].x >= 14.4 && trip.rentals[0].x <= 17.4, "the run stays on the yellow lane");
     assert(trip.rentals[0].z <= -27 && trip.rentals[0].z >= -93, "the run is on the risen lane");
-    tick(trip, 8, { serve: false, rng: makeRng(4) });
+    tick(trip, 14, { serve: false, rng: makeRng(4) });
     assert(trip.rentals[0].run === RENTAL_RUNS && trip.rentals[0].phase === "down", "the second run happens before the return");
-    tick(trip, 5, { serve: false, rng: makeRng(4) });
+    tick(trip, 6, { serve: false, rng: makeRng(4) });
     assert(trip.rentals.length === 0 && trip.out.ski1 === 0, "skis come back after two runs");
     const fall = freshState();
     fall.phase = "open";
@@ -1650,6 +2207,22 @@
     const heldClosed = freshState();
     tick(heldClosed, 0.05, { covered: 0.995, holdClosed: true });
     assert(heldClosed.phase === "groom" && heldClosed.cash === GROOM_REWARD && !heldClosed.liftRunning, "intro pays the stars and does not start the lift");
+    assert(groomPct(heldClosed) === 100, "99 finishes the meter at 100");
+    assert(heldClosed.metersLeft === 0, "a finished slope has nothing left");
+    const shown = freshState();
+    shown.intro = { done: false, groomed: false };
+    shown.groomReward = true;
+    tick(shown, 0.05, { covered: 0.986, holdClosed: true });
+    assert(shown.cash === GROOM_REWARD, "a meter that already reads 99 pays the first morning");
+    tick(shown, 0.05, { covered: 0.986, holdClosed: true });
+    assert(shown.cash === GROOM_REWARD, "the same morning does not pay twice");
+    shown.intro.groomed = true;
+    shown.cash = 0;
+    tick(shown, 0.05, { covered: 1, holdClosed: true });
+    assert(shown.cash === GROOM_REWARD, "stars still arrive if the morning was marked done with an empty till");
+    const shortOf = freshState();
+    tick(shortOf, 0.05, { covered: 0.984, holdClosed: true });
+    assert(shortOf.cash === 0, "98 on the meter is not the reward yet");
     const stopped = freshState();
     stopped.phase = "open";
     stopped.dayLeft = 0.05;
@@ -1679,11 +2252,12 @@
     carted.rack = [];
     carted.pairs.ski1 = 0;
     placeOrder(carted, ["ski1", "ski1", "board1"]);
-    assert(carted.boxes.length === 2, "one checkout is a ski box and a snowboard box");
-    assert(carted.boxes[0].cat === "ski" && carted.boxes[0].items.length === 2, "skis share one box");
-    assert(carted.boxes[1].cat === "board" && carted.boxes[1].items.length === 1, "boards share the other box");
+    assert(carted.boxes.length === 3, "each pair arrives in its own box");
+    assert(carted.boxes[0].items.length === 1 && carted.boxes[0].items[0].color === carted.boxes[1].items[0].color, "identical skis share one color and one box each");
     placeBox(carted, carted.boxes[0].uid);
-    assert(rackCount(carted, "ski") === 2 && carted.boxes.length === 1, "placing a box puts its pairs on the rack");
+    assert(rackCount(carted, "ski") === 1 && carted.boxes.length === 2, "one press puts a single pair on the rack");
+    placeBox(carted, carted.boxes[0].uid);
+    assert(rackSlots(carted, "ski")[0] === 2 && rackSlots(carted, "ski")[1] === 0, "five of one model fill one rack cell");
     const lesson = freshState();
     lesson.intro = { done: false };
     lesson.cash = GROOM_REWARD;
@@ -1815,6 +2389,7 @@
     RESORTS: RESORTS,
     GEAR: GEAR,
     GEAR_LIST: GEAR_LIST,
+    GEAR_OPEN_DAY: GEAR_OPEN_DAY,
     LIFTS: LIFTS,
     GROOM_REWARD: GROOM_REWARD,
     LIFT_REPAIR: LIFT_REPAIR,
@@ -1833,8 +2408,22 @@
     HELP_WINDOW: HELP_WINDOW,
     freshState: freshState,
     makeRng: makeRng,
+    dayPart: dayPart,
+    refuseFront: refuseFront,
+    refuseReason: refuseReason,
+    sleepNight: sleepNight,
     tick: tick,
     serve: serve,
+    needText: needText,
+    returnText: returnText,
+    takeRackPair: takeRackPair,
+    giveToGuest: giveToGuest,
+    takePassCard: takePassCard,
+    takeTill: takeTill,
+    sendGuestsHome: sendGuestsHome,
+    parkCounter: parkCounter,
+    takeReturn: takeReturn,
+    shelveHands: shelveHands,
     help: help,
     buyPair: buyPair,
     placeOrder: placeOrder,
@@ -1843,8 +2432,10 @@
     repairOrStart: repairOrStart,
     buyAutostart: buyAutostart,
     rackCount: rackCount,
+    rackSlots: rackSlots,
     awardCups: awardCups,
     buyLift: buyLift,
+    buyCarrier: buyCarrier,
     buyShop: buyShop,
     buyMachine: buyMachine,
     buyTune: buyTune,
@@ -1860,9 +2451,14 @@
     groomDuration: groomDuration,
     groomSpeed: groomSpeed,
     groomPct: groomPct,
+    DAY_OPEN: DAY_OPEN,
+    slopeReady: slopeReady,
     machineStats: machineStats,
     ensureModel: ensureModel,
     colorName: colorName,
+    gearLockedText: gearLockedText,
+    gearLater: gearLater,
+    LATER_TEXT: LATER_TEXT,
     injuryRate: injuryRate,
     earnRate: earnRate,
     dailyWage: dailyWage,

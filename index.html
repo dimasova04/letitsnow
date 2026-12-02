@@ -1,134 +1,180 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Let it Snow</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%231a2233' width='16' height='16'/%3E%3Cpath stroke='%23e8f2fb' stroke-width='1' d='M8 2v12M3 5l10 6M3 11l10-6'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <title>Let It Snow — ванпейджер</title>
+  <style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #d5dee6; color: #1B2A38; }
+    body { font-family: "Segoe UI", Arial, sans-serif; }
+    .sheet {
+      width: 794px;
+      height: 1123px;
+      overflow: hidden;
+      margin: 24px auto;
+      background: #F5F8FA;
+      box-shadow: 0 12px 40px rgba(27, 42, 56, 0.18);
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #1B2A38;
+      color: #fff;
+      padding: 18px 44px 16px;
+      display: grid;
+      grid-template-columns: 1fr 114px;
+      gap: 12px;
+      align-items: center;
+    }
+    .kicker { color: #F2B134; letter-spacing: 1.5px; font-size: 9px; font-weight: 700; }
+    h1 { margin: 6px 0 4px; font-size: 42px; letter-spacing: 3px; font-weight: 800; line-height: 1; }
+    .sub { margin: 0; color: #C9D6E2; font-size: 12px; }
+    .badge {
+      background: #F2B134; color: #1B2A38; text-align: center;
+      font-weight: 800; font-size: 11px; line-height: 1.25; padding: 10px 8px;
+      text-decoration: none;
+    }
+    .play {
+      display: block;
+      margin: 0;
+      padding: 8px 44px;
+      background: #C4374A;
+      color: #fff;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+    .play span { font-weight: 600; letter-spacing: 0; }
+    .hero { position: relative; height: 214px; margin: 0; overflow: hidden; flex: none; }
+    .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hero figcaption {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      background: rgba(27, 42, 56, 0.85); color: #E8EEF3;
+      font-size: 9.5px; padding: 7px 44px;
+    }
+    .mvp { display: grid; grid-template-columns: 4px 1fr; gap: 12px; margin: 12px 44px 0; }
+    .mvp i { background: #F2B134; display: block; }
+    .mvp p { margin: 0; font-size: 10.5px; line-height: 1.5; }
+    .shots { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 12px 44px 0; }
+    .shots figure { margin: 0; }
+    .shots img { width: 100%; height: 124px; object-fit: cover; display: block; }
+    .shots figcaption { font-size: 8.5px; color: #5A7184; line-height: 1.35; margin-top: 4px; }
+    .cols { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 28px; margin: 12px 44px 0; }
+    h2 { margin: 0 0 6px; font-size: 15px; letter-spacing: 1px; }
+    .block .rule { height: 2px; background: #F2B134; margin-bottom: 8px; }
+    .mech p { margin: 0 0 3px; font-size: 9.2px; line-height: 1.4; color: #33475C; }
+    .mech b { color: #1B2A38; }
+    .dot { color: #F2B134; }
+    .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+    .nums strong { display: block; font-size: 22px; line-height: 1.1; }
+    .nums span { display: block; font-size: 8.5px; color: #5A7184; line-height: 1.35; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 8.6px; color: #33475C; }
+    th { background: #1B2A38; color: #fff; text-align: left; font-weight: 700; padding: 5px 6px; }
+    td { padding: 5px 6px; border-bottom: 1px solid #D8E1E8; vertical-align: middle; }
+    tr.us td { background: #FDF3D7; color: #1B2A38; font-weight: 700; }
+    .side p { margin: 0 0 2px; font-size: 8.8px; line-height: 1.4; color: #33475C; }
+    .side h2 + .rule + p ~ h2 { margin-top: 8px; }
+    .side .now { color: #C4374A; }
+    footer {
+      margin: auto 44px 0; padding: 6px 0 12px;
+      border-top: 1px solid #D8E1E8; color: #5A7184; font-size: 8.5px; line-height: 1.45;
+    }
+    footer p { margin: 0; }
+  </style>
 </head>
 <body>
-  <div class="app">
-    <header class="top">
-      <div class="brand">
-        <h1>Let it Snow</h1>
-        <p id="resort-line">Горка · утро</p>
+  <article class="sheet">
+    <header>
+      <div>
+        <div class="kicker">БРАУЗЕРНАЯ 3D-ИГРА · МЕНЕДЖМЕНТ ГОРНОЛЫЖНОГО КУРОРТА</div>
+        <h1>LET IT SNOW</h1>
+        <p class="sub">Утром раскатываешь склон на снегоходе, днём работаешь в прокате</p>
       </div>
-      <div class="stats">
-        <div>
-          <span class="k">Касса</span>
-          <strong id="cash">0 ₽</strong>
-        </div>
-        <div>
-          <span class="k">Темп</span>
-          <strong id="rate">0 ₽/мин</strong>
-        </div>
-        <div>
-          <span class="k">Бонус сети</span>
-          <strong id="mult">×1.00</strong>
-        </div>
-      </div>
+      <a class="badge" href="https://dimasova04.github.io/letitsnow/">ИГРАТЬ<br>В БРАУЗЕРЕ</a>
     </header>
-
-    <div class="stage" id="stage">
-      <canvas id="view" width="1280" height="720" aria-label="Вид из магазина проката или от снегохода"></canvas>
-      <div id="intro-mark" hidden>
-        <p class="mark-kicker">совместная работа</p>
-        <h2>Let it Snow</h2>
-        <p class="mark-copy">Старт у снегохода. H — скрыть, Enter — дальше. Карточка игру не держит.</p>
-      </div>
-      <div id="bubble" hidden></div>
-      <div id="banner" hidden>
-        <p id="banner-text"></p>
-      </div>
-      <div id="letter-hold" hidden aria-hidden="true">
-        <div class="letter-fold"></div>
-      </div>
-      <div id="letter" class="letter-read" hidden>
-        <article>
-          <p class="mark-kicker">письмо</p>
-          <h2>От деда</h2>
-          <p>Оставляю тебе этот небольшой горнолыжный курорт. Он не самый современный. Ты можешь его вырастить.</p>
-          <p>Подсказки — слева внизу.</p>
-          <p class="letter-key">E — сложить письмо</p>
-        </article>
-      </div>
-      <div id="brief" hidden>
-        <p id="brief-msg"></p>
-        <ol id="brief-steps"></ol>
-        <p id="brief-actions" class="prompt-keys">H — скрыть · Enter — шаг</p>
-      </div>
-      <p id="computer-prompt" class="prompt-keys" hidden>Нажмите E, чтобы открыть</p>
-      <p id="door-prompt" class="prompt-keys" hidden>Нажмите E, чтобы открыть двери.</p>
-      <p id="lift-prompt" class="prompt-keys" hidden></p>
-      <div id="floaters"></div>
-      <div id="groom-meter" hidden>
-        <span class="gm-title">Склон подготовлен</span>
-        <div class="gm-bar"><i id="groom-fill"></i></div>
-        <b id="groom-pct">0%</b>
-      </div>
-      <aside id="spot" hidden></aside>
+    <a class="play" href="https://dimasova04.github.io/letitsnow/">Игра открывается по ссылке: <span>dimasova04.github.io/letitsnow</span></a>
+    <figure class="hero">
+      <img src="media/hero_slope.jpg" alt="Склон Горки и линия стартового подъёмника на рассвете">
+      <figcaption>Склон «Горки» и стартовый подъёмник на рассвете. Рендер сцены из Blender, из неё же выгружены модели для игры</figcaption>
+    </figure>
+    <div class="mvp"><i></i><p>Это <b>играбельный MVP</b> в браузере: стартовое меню, утро на склоне, 10 минут кассы и ночь. Ссылка выше открывается у кого угодно, её можно ставить в резюме. <b>Дальше — анимации и полировка моделей.</b></p></div>
+    <div class="shots">
+      <figure>
+        <img src="media/slope_ingame.jpg" alt="Склон и нижняя станция подъёмника в игре">
+        <figcaption>Кадр из игры: склон «Горки» и нижняя станция подъёмника. Каждое утро склон нужно раскатать.</figcaption>
+      </figure>
+      <figure>
+        <img src="media/rack_counters.jpg" alt="Стойка с лыжами в прокате">
+        <figcaption>Стойка с лыжами в прокате. Над каждой ячейкой написано, сколько пар в ней стоит.</figcaption>
+      </figure>
+      <figure>
+        <img src="media/lift_platter.jpg" alt="Шайба у таблички Старт">
+        <figcaption>Нижняя станция у таблички «Старт». Красный диск на штанге — это шайба подъёмника.</figcaption>
+      </figure>
     </div>
-
-    <div class="walk" id="walk" role="group" aria-label="Куда подойти"></div>
-    <p class="goal" id="goal"></p>
-
-    <footer class="foot">
-      <div class="log" id="log" aria-live="polite"></div>
-      <p class="copyright">© dimasova04 и ИИ-помощник</p>
-      <button type="button" class="ghost" id="reset">Заново</button>
+    <div class="cols">
+      <section class="block mech">
+        <h2>ЯДРО МЕХАНИКИ — УЖЕ РАБОТАЕТ</h2>
+        <div class="rule"></div>
+        <p><span class="dot">■</span> <b>Игрок</b> — смотришь от первого лица: сам раскатываешь склон, чинишь подъёмник и стоишь за стойкой.</p>
+        <p><span class="dot">■</span> <b>День</b> — утром склон, потом 10 минут кассы: утро, день, вечер, ночь. После этого закрываешь магазин и спишь.</p>
+        <p><span class="dot">■</span> <b>Техника</b> — пять машин для раскатки: от старого снегохода до профи-ратрака.</p>
+        <p><span class="dot">■</span> <b>Прокат</b> — лыжи и сноуборды трёх уровней. Они открываются на 1-й, 2-й и 5-й день, пары бывают 8 цветов.</p>
+        <p><span class="dot">■</span> <b>Гости</b> — инвентарь и скипас выдаёшь в любом порядке. Если обслужить гостя нечем, отказываешь ему клавишей E.</p>
+        <p><span class="dot">■</span> <b>Подъёмник</b> — шайба, бугель, кресло, гондола и скоростной. На шайбе сначала 2 места, их можно докупить до 12.</p>
+        <p><span class="dot">■</span> <b>Персонал</b> — продавец, тренер, спасатель и ратракчик. Ратракчику платят за день, он раскатывает склон утром.</p>
+        <p><span class="dot">■</span> <b>Курорты</b> — Горка, Фудзи, Сочи, Альпы, Хибины, Аспен. На каждом нужно отработать свой срок: 3, 6, 12, 24, 48 и 96 дней.</p>
+      </section>
+      <section class="block">
+        <h2>ПРОЕКТ В ЦИФРАХ</h2>
+        <div class="rule"></div>
+        <div class="nums">
+          <div><strong>5</strong><span>машин для раскатки, от снегохода до ратрака</span></div>
+          <div><strong>6</strong><span>видов инвентаря: лыжи и сноуборды трёх уровней</span></div>
+          <div><strong>8</strong><span>цветов пар, гость называет нужный цвет</span></div>
+          <div><strong>5</strong><span>подъёмников; на шайбе от 2 до 12 мест</span></div>
+          <div><strong>10 мин</strong><span>длится один открытый день</span></div>
+          <div><strong>20 сек</strong><span>аренда: два подъёма и два спуска, потом возврат пары</span></div>
+        </div>
+      </section>
+    </div>
+    <div class="cols">
+      <section class="block">
+        <h2>ЧЕМ ОТЛИЧАЕМСЯ</h2>
+        <div class="rule"></div>
+        <table>
+          <colgroup><col style="width:33%"><col style="width:20%"><col style="width:29%"><col style="width:18%"></colgroup>
+          <thead><tr><th>Проект</th><th>Платформа</th><th>Роль игрока</th><th>Сессия</th></tr></thead>
+          <tbody>
+            <tr><td>Snowtopia: Ski Resort Tycoon</td><td>PC, Steam EA</td><td>менеджер сверху</td><td>длинная</td></tr>
+            <tr><td>Ski Resort Tycoon (2000)</td><td>PC</td><td>менеджер сверху</td><td>длинная</td></tr>
+            <tr><td>Мобильные idle-тайкуны</td><td>iOS / Android</td><td>кликер</td><td>короткая</td></tr>
+            <tr class="us"><td>Let It Snow</td><td>в браузере</td><td>от первого лица, всё делаешь сам</td><td>10 минут</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="block side">
+        <h2>МОНЕТИЗАЦИЯ</h2>
+        <div class="rule"></div>
+        <p>· платный релиз в Steam и itch.io после полировки</p>
+        <p>· DLC с новыми курортами, переезды уже есть в коде</p>
+        <p>· косметика для техники и экипировки, без pay-to-win</p>
+        <p>· сейчас — бесплатный MVP для плейтестов</p>
+        <h2>ДОРОЖНАЯ КАРТА</h2>
+        <div class="rule"></div>
+        <p class="now"><b>1. Полировка</b> — анимации, звук, интерфейс</p>
+        <p>2. Погода: влияет на спрос и утреннюю раскатку</p>
+        <p>3. Свои сцены для курортов после Горки</p>
+        <p>4. Смены персонала по времени суток</p>
+        <p>5. Управление с телефона</p>
+      </section>
+    </div>
+    <footer>
+      <p>Vanilla JS + Three.js · модели и сцены собраны в Blender и выгружены в GLB</p>
+      <p>Игра для резюме: https://dimasova04.github.io/letitsnow/ · страница проекта: /onepager/ · 2026</p>
     </footer>
-  </div>
-
-  <div id="launch" class="launch">
-    <div class="launch-card">
-      <p class="mark-kicker">Let it Snow</p>
-      <h2>Горка</h2>
-      <div id="launch-home">
-        <button type="button" id="launch-start" class="primary">Старт</button>
-        <button type="button" id="launch-settings">Настройки</button>
-      </div>
-      <div id="launch-settings-panel" hidden>
-        <label class="set-row">Чувствительность мыши
-          <input id="set-sens" type="range" min="40" max="220" value="100">
-        </label>
-        <label class="set-row">Музыка
-          <input id="set-music" type="range" min="0" max="100" value="60">
-        </label>
-        <label class="set-row">Звуки
-          <input id="set-sfx" type="range" min="0" max="100" value="60">
-        </label>
-        <ul class="key-list">
-          <li>W A S D — ход, на снегоходе газ и поворот</li>
-          <li>Мышь — взгляд вокруг игрока и вокруг снегохода</li>
-          <li>Стрелки — на снегоходе газ и поворот</li>
-          <li>E — двери, снегоход, компьютер, стол, подъёмник, выдача</li>
-          <li>F — ковш, а у стола взять или положить коробку</li>
-          <li>H — скрыть подсказки</li>
-          <li>Enter — шаг обучения</li>
-          <li>Esc — закрыть компьютер</li>
-          <li>Клик по «!» из окна магазина — премия, 10 секунд</li>
-        </ul>
-        <button type="button" id="launch-back">Назад</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="tablet" hidden>
-    <div class="tablet-head">
-      <strong>Let it Snow</strong>
-      <span>планшет кассы</span>
-      <button type="button" id="tablet-close">закрыть</button>
-    </div>
-    <nav id="tablet-tabs"></nav>
-    <div id="tablet-body"></div>
-  </div>
-
-  <script src="vendor/three.min.js"></script>
-  <script src="vendor/GLTFLoader.js"></script>
-  <script src="balance.js"></script>
-  <script src="world3d.js"></script>
-  <script src="audio.js"></script>
-  <script src="game.js"></script>
+  </article>
 </body>
 </html>
