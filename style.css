@@ -871,6 +871,14 @@ body:has(#launch:not([hidden])) #letter-hold {
 }
 .launch-card h2 { margin: 0 0 14px; font-size: 28px; color: var(--snow); }
 .launch-card button { margin: 0 8px 8px 0; }
+#game-exit {
+  background: transparent;
+  border: 2px solid #ff7ab8;
+  color: #ffd0e4;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
 #launch-home[hidden],
 #launch-settings-panel[hidden] { display: none !important; }
 #game-settings {

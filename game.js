@@ -2246,6 +2246,7 @@
     }
     if (t.id === "tablet-close") { openTablet(false); return; }
     if (t.id === "game-settings-close") { openSettings(false); return; }
+    if (t.id === "game-exit") { showMainMenu(); return; }
     const tabBtnHit = t.closest ? t.closest("[data-tab]") : null;
     if (tabBtnHit && tabBtnHit.dataset.tab) {
       tabletTab = tabBtnHit.dataset.tab;
