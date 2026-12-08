@@ -594,6 +594,12 @@ canvas {
 .tablet-lesson h3 { margin: 0 0 7px; }
 #tablet-hint { flex-shrink: 0; margin: 0 12px 4px; }
 #tablet-hint button { margin: 2px 0; }
+@media (min-height: 550px) {
+  #tablet:has(#tablet-hint:not([hidden])) {
+    top: calc(50% - 93px);
+    max-height: min(640px, calc(100dvh - 210px));
+  }
+}
 .guest-club { display: block; margin-bottom: 3px; color: #6b3579; font-size: 12px; font-weight: 650; }
 #shift-report {
   box-sizing: border-box;

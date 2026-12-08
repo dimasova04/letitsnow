@@ -1264,10 +1264,18 @@
         : ["Почините подъёмник", "У синей таблички СТАРТ нажмите F. Ремонт стоит " + stars(R.LIFT_REPAIR) + "."];
     }
     if (step === "buy") {
+      if (tabletOpen && tabletTab !== "garage") {
+        if (tabletTab !== "shop") return ["Соберите первый заказ", "Откройте вкладку «Магазин лыж». Это первый заказ для проката."];
+        return starterOrderItems().length
+          ? ["Соберите первый заказ", "Добавьте учебные лыжи и сноуборды в корзину."]
+          : ["Оформите заказ", "Нажмите «Заказать» в окне компьютера."];
+      }
       if (!doorsOpen && atDoor()) return ["Откройте двери проката", "Нажмите E у входа."];
       return ["Откройте компьютер", "Зайдите в комнату отдыха справа от зала и нажмите F, глядя на компьютер."];
     }
-    if (step === "box") return ["Возьмите коробку", "Посмотрите на коробку с заказом и нажмите F."];
+    if (step === "box") return tabletOpen && tabletTab !== "garage"
+      ? ["Возьмите коробку", "Закройте компьютер. Заказ ждёт на столе в зале."]
+      : ["Возьмите коробку", "Посмотрите на коробку с заказом и нажмите F."];
     if (step === "unpack") {
       const box = heldBox();
       const rack = boxCat(box) === "board" ? "правой" : "левой";
@@ -1346,19 +1354,18 @@
     }
     if (els.mark) els.mark.hidden = true;
     const step = introStep();
-    els.brief.hidden = tabletOpen && tabletTab !== "garage" && (step === "buy" || step === "box");
-    if (els.brief.hidden) return;
+    els.brief.hidden = false;
     els.brief.classList.add("coach");
     const [title, prompt] = nextPrompt(step);
     state.intro.msg = prompt;
-    const sig = step + "|" + title + "|" + prompt;
+    const sig = step + "|" + title + "|" + prompt + "|" + tabletOpen;
     if (sig === briefSig) return;
     briefSig = sig;
     const at = briefSteps.indexOf(step === "unpack" ? "box" : step);
     els.briefCategory.textContent = "Обучение";
     els.briefProgress.hidden = at < 0;
     els.briefProgress.textContent = at < 0 ? "" : (at + 1) + " из " + briefSteps.length;
-    els.briefNextKey.hidden = !briefEnterSteps.has(step) || (step === "lift" && driving);
+    els.briefNextKey.hidden = tabletOpen || !briefEnterSteps.has(step) || (step === "lift" && driving);
     setBriefText(title, prompt);
   }
 

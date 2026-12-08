@@ -180,15 +180,23 @@ test('the first-order tutorial stays in the computer through tabs, cart and deli
   session.click('launch-continue');
   session.game.openTablet(true);
   const hint = session.node('tablet-hint');
+  session.tick();
+  assert.equal(session.node('brief').hidden, false);
+  assert.equal(session.node('brief-title').textContent, 'Соберите первый заказ');
   assert.equal(hint.hidden, false);
   assert.match(hint.innerHTML, /Учебные лыжи 1\/5.*сноуборды 0\/5/);
   session.clickTablet('tab', 'map');
   assert.match(hint.innerHTML, /Перейти в магазин лыж/);
   session.clickTablet('tab', 'shop');
   session.clickTablet('act', 'starter-cart');
+  session.tick();
+  assert.equal(session.node('brief-title').textContent, 'Оформите заказ');
   assert.match(hint.innerHTML, /Учебные лыжи 5\/5.*сноуборды 5\/5/);
   assert.match(hint.innerHTML, /Заказать/);
   session.clickTablet('act', 'order');
+  session.tick();
+  assert.match(session.node('brief-msg').innerHTML, /Закройте компьютер/);
+  assert.equal(session.node('brief-next-key').hidden, true);
   assert.match(hint.innerHTML, /Заказ на столе в зале/);
 });
 
