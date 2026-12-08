@@ -13,6 +13,12 @@
   const MULT_STEP = 0.85;
   const DAY_MINUTES = 10;
   const DAY_OPEN = DAY_MINUTES * 60;
+  const LAST_ARRIVAL = 45;
+  const SHIFT_PLANS = [
+    { id: "trail", title: "Трассовый прокат", target: 3, reward: 420 },
+    { id: "club", title: "Клубный заезд", target: 7, reward: 550, waves: [60, 225, 390] },
+    { id: "returns", title: "Возвраты без очереди", target: 5, reward: 320 },
+  ];
   const DAY_GOAL0 = 3;
   const DAY_GOAL_GROW = 2;
   const PASS_HOLD = 24;
@@ -55,11 +61,47 @@
     if (state.phase === "shut") return "night";
     if (state.phase !== "open" || !state.dayClock) return "morning";
     const left = state.dayLeft > 0 ? state.dayLeft : 0;
-    const t = 1 - left / DAY_OPEN;
+    const t = 1 - left / shiftLength(state);
     if (t < 0.25) return "morning";
     if (t < 0.5) return "day";
-    if (t < 0.75) return "evening";
+    if (state.scheduledShift ? left > LAST_ARRIVAL : t < 0.75) return "evening";
     return "night";
+  }
+  function shiftLength(state) {
+    return state.dayDuration > 0 ? state.dayDuration : DAY_OPEN;
+  }
+
+  function canCloseShift(state) {
+    return state.phase === "open" && (state.scheduledShift ? state.dayLeft <= 0 : dayPart(state) === "night");
+  }
+
+  function shiftPlan(state) {
+    if (!state.playSchedule || state.day < 2) return null;
+    return SHIFT_PLANS[(state.day - 2) % SHIFT_PLANS.length];
+  }
+
+  function shiftProgress(state) {
+    if (!state.shiftProgress || state.shiftProgress.day !== state.day || state.shiftProgress.resort !== state.resort) {
+      state.shiftProgress = { day: state.day, resort: state.resort, count: 0, wave: 0, pending: 0, paid: false };
+    }
+    return state.shiftProgress;
+  }
+
+  function recordShiftWork(state, key, events) {
+    const plan = shiftPlan(state);
+    if (!plan || plan.id !== key || state.phase !== "open") return;
+    const progress = shiftProgress(state);
+    if (progress.paid) return;
+    progress.count += 1;
+    if (progress.count < plan.target) return;
+    progress.paid = true;
+    const bonus = pay(state, plan.reward, events);
+    events.push({ type: "shift-bonus", text: plan.title + " · премия +" + bonus + " ★", amount: bonus });
+  }
+
+  function recordShiftSale(state, guest, events) {
+    if (guest.club) recordShiftWork(state, "club", events);
+    if (guest.gear === "ski2" || guest.gear === "board2") recordShiftWork(state, "trail", events);
   }
   function gearLockedText(id) {
     const g = GEAR[id];
@@ -206,6 +248,7 @@
       if (id === "ski1") return 40;
       if (id === "board1") return 50;
     }
+    if (state.playSchedule && state.resort === 0 && state.day >= 2 && !owned && (id === "ski2" || id === "board2")) return 240;
     return Math.round(g.cost0 * Math.pow(g.growth, owned) * costScale(state));
   }
   function pairCost(state, id) {
@@ -391,6 +434,7 @@
       phase: "groom",
       metersLeft: RESORTS[0].slope,
       dayLeft: DAY_OPEN,
+      dayDuration: DAY_OPEN,
       shop: 0,
       lift: 0,
       liftReady: false,
@@ -607,7 +651,8 @@
       gear: req.id || null,
       color: req.color == null ? null : req.color,
       name: requestName(req),
-      wait: 24,
+      wait: req.club ? 50 : 24,
+      club: !!req.club,
     });
   }
 
@@ -874,6 +919,7 @@
     if (guest.gotPass) state.passes.push(PASS_HOLD);
     if (guest.kind === "trainer") state.lessons.push(LESSON);
     events.push({ type: "sale", text: "Гость ушёл. В кассе +" + amount + " ★", amount: amount, kind: guest.kind });
+    recordShiftSale(state, guest, events);
   }
   function takeTill(state) {
     const events = [];
@@ -902,6 +948,7 @@
     if (guest.gotPass) state.passes.push(PASS_HOLD);
     if (guest.kind === "trainer") state.lessons.push(LESSON);
     events.push({ type: "sale", text: "Забрали " + amount + " ★ со стойки", amount: amount, kind: guest.kind });
+    recordShiftSale(state, guest, events);
     return events;
   }
   function takeReturn(state) {
@@ -932,6 +979,7 @@
     releasePair(state, hands.id, null);
     const gear = GEAR[hands.id];
     state.hands = null;
+    if (hands.kind === "return") recordShiftWork(state, "returns", events);
     events.push(upgradeEvent((gear ? gear.name : "Пара") + " в " + cellName(hands.id) + " ячейке"));
     return events;
   }
@@ -941,6 +989,12 @@
     (state.rack || []).forEach(function (p) {
       if (!p.out && (p.id === "ski1" || p.id === "board1")) free.push(p);
     });
+    const intro = state.intro;
+    if (intro && !intro.done && (intro.served || 0) < 2) {
+      const preferred = ((intro.served || 0) + state.queue.length) % 2 ? "board1" : "ski1";
+      const pair = free.find(function (p) { return p.id === preferred; }) || free[0];
+      if (pair) return { kind: "gear", id: pair.id, color: pair.color };
+    }
     if (!free.length) {
       return {
         kind: "gear",
@@ -961,6 +1015,14 @@
 
   function rollRequest(state, rng) {
     if ((state.day || 1) <= 1 && (state.resort || 0) === 0) return dayOneRequest(state, rng);
+    const plan = shiftPlan(state);
+    if (plan && plan.id === "trail" && !shiftProgress(state).paid) {
+      const trail = state.rack.find(function (p) {
+        return !p.out && (p.id === "ski2" || p.id === "board2") &&
+          !state.queue.some(function (g) { return g.gear === p.id && !g.gotGear; });
+      });
+      if (trail) return { kind: "gear", id: trail.id, color: trail.color };
+    }
     if ((state.day || 1) <= 3 && (state.resort || 0) === 0) {
       const free = [];
       (state.rack || []).forEach(function (p) {
@@ -1113,6 +1175,7 @@
         kind: "gear",
         color: pair.color,
       });
+      recordShiftSale(state, guest, events);
       return true;
     }
     const why = refuseReason(state, guest);
@@ -1126,6 +1189,7 @@
       state.passes.push(PASS_HOLD);
       const amount = pay(state, priceOf(state, "pass"), events);
       events.push({ type: "sale", text: "Приняли " + amount + " ★. Карточка скипасса из коробки.", amount: amount, kind: "pass" });
+      recordShiftSale(state, guest, events);
       return true;
     }
     state.lessons.push(LESSON);
@@ -1159,6 +1223,8 @@
     state.liftRunning = !!(state.liftAutostart && state.liftRepaired);
     state.liftReady = !!(state.liftRepaired && state.liftRunning);
     state.dayLeft = DAY_OPEN;
+    state.dayDuration = DAY_OPEN;
+    state.scheduledShift = false;
     state.dayClock = true;
     state.nightSent = false;
     if (events) {
@@ -1181,9 +1247,32 @@
     state.metersLeft = 0;
     state.phase = "open";
     state.dayLeft = DAY_OPEN;
+    state.dayDuration = DAY_OPEN;
+    state.scheduledShift = !!state.playSchedule;
     state.dayClock = true;
     state.spawnIn = 2.4;
     events.push({ type: "open", text: "Склон готов. Касса открыта." });
+  }
+
+  function queueClub(state, events) {
+    const plan = shiftPlan(state);
+    if (!plan || !plan.waves || !state.scheduledShift) return false;
+    const progress = shiftProgress(state);
+    const elapsed = shiftLength(state) - state.dayLeft;
+    if (progress.wave < plan.waves.length && elapsed >= plan.waves[progress.wave]) {
+      progress.wave += 1;
+      progress.pending += 3;
+      events.push({ type: "shift-event", text: "Клубный заезд · подошла группа " + progress.wave + " из " + plan.waves.length });
+    }
+    if (!progress.pending || !state.liftRunning) return false;
+    while (progress.pending > 0 && state.queue.length < 4) {
+      const pair = progress.pending % 3 === 0 && state.rack.find(function (p) {
+        return !p.out && gearUnlocked(state, p.id) && !state.queue.some(function (g) { return g.gear === p.id && !g.gotGear; });
+      });
+      pushCustomer(state, pair ? { kind: "gear", id: pair.id, color: pair.color, club: true } : { kind: "pass", club: true });
+      progress.pending -= 1;
+    }
+    return true;
   }
 
   // Once per save: 1000 stars when the slope first reaches 99%.
@@ -1389,20 +1478,25 @@
     }
 
     state.dayLeft -= dt;
-    if (dayPart(state) === "night") {
+    const accepting = dayPart(state) !== "night";
+    if (!accepting) {
       if (!state.nightSent) {
         state.nightSent = true;
-        sendGuestsHome(state, events);
-        events.push(upgradeEvent("Ночь. Клиентов больше нет. Закройте магазин и ложитесь спать."));
+        if (!state.scheduledShift) sendGuestsHome(state, events);
+        events.push(upgradeEvent(state.scheduledShift ? "Последние заказы. В 21:00 можно закрыть прокат." : "Ночь. Клиентов больше нет. Закройте магазин и ложитесь спать."));
       }
     }
     if (state.dayLeft <= 0) {
-      startMorning(state, events, false);
-      return events;
+      if (opts.manualClose) state.dayLeft = 0;
+      else {
+        startMorning(state, events, false);
+        return events;
+      }
     }
 
     state.spawnIn -= dt;
-    if (state.phase === "open" && dayPart(state) !== "night" && state.spawnIn <= 0) {
+    const clubQueued = accepting && queueClub(state, events);
+    if (accepting && !clubQueued && state.spawnIn <= 0) {
       if (state.queue.length < 4) pushCustomer(state, rollRequest(state, rng));
       state.spawnIn = arrivalInterval(state) * (0.78 + rng() * 0.44);
     }
@@ -1579,11 +1673,11 @@
     const parts = [];
     if (skiN) parts.push("лыжи × " + skiN);
     if (boardN) parts.push("сноуборды × " + boardN);
-    events.push(upgradeEvent("Заказ на столе: " + parts.join(" и ") + ". На стойку — по одной паре."));
+    events.push(upgradeEvent("Заказ на столе: " + parts.join(" и ") + "."));
     return events;
   }
 
-  function placeBox(state, uid) {
+  function placeBox(state, uid, all) {
     const events = [];
     ensureModel(state);
     const i = (state.boxes || []).findIndex(function (b) { return b.uid === uid; });
@@ -1598,14 +1692,15 @@
       events.push({ type: "nope", text: "Коробка пустая" });
       return events;
     }
-    const p = items[0];
-    state.rack.push({ id: p.id, color: gearColor(p.id), out: false });
-    if (items.length > 1 && Array.isArray(box.items)) box.items = items.slice(1);
+    const moved = all ? items : items.slice(0, 1);
+    moved.forEach(function (item) {
+      state.rack.push({ id: item.id, color: gearColor(item.id), out: false });
+    });
+    if (moved.length < items.length) box.items = items.slice(moved.length);
     else state.boxes.splice(i, 1);
     syncStock(state);
-    const g = GEAR[p.id];
-    const here = rackSlots(state, g && g.cat === "board" ? "board" : "ski").reduce(function (a, b) { return a + b; }, 0);
-    events.push(upgradeEvent((g && g.cat === "board" ? "Сноуборд" : "Лыжи") + " на стойке · " + here + " одного цвета"));
+    const g = GEAR[moved[0].id];
+    events.push(upgradeEvent((g && g.cat === "board" ? "Сноуборды" : "Лыжи") + " на стойке · +" + moved.length));
     return events;
   }
 
@@ -2271,6 +2366,27 @@
     while (lesson.boxes.length) unpackOne(lesson);
     assert(rackCount(lesson, "ski") === 5 && rackCount(lesson, "board") === 5, "both racks fill from those boxes");
     assert(lesson.cash >= LIFT_REPAIR, "the till still covers the lift after the starter order");
+    const starter = freshState();
+    starter.cash = 1000;
+    starter.intro = { done: false, served: 0 };
+    starter.phase = "open";
+    starter.dayClock = true;
+    starter.dayDuration = DAY_OPEN;
+    starter.dayLeft = DAY_OPEN;
+    starter.spawnIn = 0;
+    assert(dayPart(starter) === "morning", "short shift opens at the usual time");
+    tick(starter, 0.1, { rng: () => 0.99 });
+    assert(starter.queue[0] && starter.queue[0].gear === "ski1", "first tutorial guest requests stocked equipment");
+    starter.boxes = [{ uid: 1, items: [{ id: "board1" }, { id: "board1" }] }];
+    placeBox(starter, 1, true);
+    placeBox(starter, 1, true);
+    assert(starter.boxes.length === 0 && rackCount(starter, "board") === 2, "one unload moves the whole box exactly once");
+    starter.dayLeft = 0.01;
+    tick(starter, 0.05, { manualClose: true });
+    assert(starter.day === 1 && starter.dayLeft === 0, "the manual shift waits for the player at closing time");
+    starter.phase = "shut";
+    sleepNight(starter);
+    assert(starter.day === 2 && shiftLength(starter) === DAY_OPEN, "sleep opens the next day on the regular schedule");
     const closedShop = freshState();
     closedShop.phase = "groom";
     closedShop.dayLeft = 40;
@@ -2401,6 +2517,11 @@
     ACHIEVEMENTS: ACHIEVEMENTS,
     DAY_MINUTES: DAY_MINUTES,
     DAY_OPEN: DAY_OPEN,
+    shiftLength: shiftLength,
+    canCloseShift: canCloseShift,
+    shiftPlan: shiftPlan,
+    shiftProgress: shiftProgress,
+    pairCostAt: pairCostAt,
     RENTAL_HOLD: RENTAL_HOLD,
     RENTAL_RUNS: RENTAL_RUNS,
     TUTORIAL_NEED: TUTORIAL_NEED,

@@ -128,8 +128,9 @@ canvas {
   height: 100%;
   image-rendering: auto;
   background: #c4a574;
-  cursor: none;
 }
+#view { cursor: crosshair; }
+#view.mouse-locked { cursor: none; }
 #reticle {
   position: absolute;
   left: 50%;
@@ -176,8 +177,6 @@ canvas {
   font-weight: 700;
 }
 
-#banner,
-#brief,
 #intro-mark {
   position: absolute;
   z-index: 5;
@@ -195,42 +194,56 @@ canvas {
   pointer-events: auto;
 }
 
-#brief:not([hidden]):not(.coach) ~ #banner { bottom: 248px; }
 #brief:not([hidden]):not(.coach) ~ #computer-prompt,
 #brief:not([hidden]):not(.coach) ~ #door-prompt,
 #brief:not([hidden]):not(.coach) ~ #lift-prompt { bottom: 210px; }
-#brief.coach {
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  width: min(640px, calc(100% - 24px));
-  padding: 16px 18px 14px;
-  font-size: 16px;
-  border-width: 2px;
-  background: rgba(16, 12, 14, 0.94);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+#brief {
+  position: absolute;
+  z-index: 5;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+  width: min(360px, calc(100% - 32px));
+  max-height: calc(100% - 105px);
+  overflow: auto;
+  margin: 0;
+  border: 1px solid #53677d;
+  border-left: 3px solid #f1b56c;
+  border-radius: 12px;
+  padding: 13px 15px 11px;
+  color: #f4f4f0;
+  background: linear-gradient(145deg, rgba(22, 32, 45, 0.98), rgba(17, 26, 38, 0.96));
+  box-shadow: 0 7px 22px rgba(7, 12, 18, 0.32);
+  text-align: left;
+  pointer-events: none;
 }
-#brief.coach:not([hidden]) ~ #banner,
 #brief.coach:not([hidden]) ~ #computer-prompt,
 #brief.coach:not([hidden]) ~ #door-prompt,
 #brief.coach:not([hidden]) ~ #lift-prompt { display: none !important; }
-#brief.coach #brief-msg { font-size: 22px; line-height: 1.35; font-weight: 700; }
-#brief.coach #brief-steps { font-size: 14px; }
-#brief-msg { margin: 0 0 4px; color: #fff6ea; font-size: 16px; }
-#brief-steps {
+.brief-header,
+.brief-keys {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: #c8b4a4;
-  font-size: 11px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
 }
-#brief-steps li { padding: 1px 4px; border-radius: 4px; }
-#brief-steps li.on { color: var(--lamp); }
-#brief-steps li.ok { color: #9ddead; }
-#brief-actions, .prompt-keys { margin: 4px 0 0; color: #5c6b62; font-size: 11px; }
+.brief-header { color: #f1bb82; font-weight: 650; }
+#brief-progress { color: #c0cede; font-variant-numeric: tabular-nums; }
+#brief-title { margin: 5px 0 3px; font-size: 18px; line-height: 1.25; }
+#brief-msg { margin: 0; color: #dce5ef; font-size: 14px; line-height: 1.45; }
+.brief-keys { color: #c0cede; margin-top: 10px; padding-top: 8px; border-top: 1px solid #45566b; justify-content: flex-start; gap: 6px 15px; }
+#brief kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid #8598ac;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #29394c;
+  color: #fff6e8;
+  font: 650 11px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+.prompt-keys { margin: 4px 0 0; color: #5c6b62; font-size: 11px; }
 #sleep-fade {
   position: absolute;
   inset: 0;
@@ -255,11 +268,6 @@ canvas {
   border-radius: 6px;
   font-size: 18px;
   pointer-events: none;
-}
-#computer-prompt.glow {
-  border-color: #ffb15a;
-  color: #ffe7c2;
-  box-shadow: 0 0 18px rgba(255, 177, 90, 0.9);
 }
 #computer-prompt[hidden], #door-prompt[hidden] { display: none !important; }
 #door-prompt {
@@ -323,7 +331,6 @@ canvas {
   align-items: center;
   padding: 0 8px;
 }
-#brief-actions button,
 #intro-go,
 .prompt-x {
   background: transparent;
@@ -339,7 +346,6 @@ canvas {
 #intro-mark {
   display: block;
 }
-#banner p { margin: 0; font-size: 16px; }
 #intro-mark[hidden] { display: none !important; }
 #intro-mark h2 { margin: 0; font-size: 14px; color: var(--snow); }
 .mark-kicker { margin: 0; letter-spacing: 0.08em; text-transform: uppercase; color: var(--magenta); font-size: 9px; }
@@ -497,7 +503,6 @@ canvas {
 #tablet[hidden],
 #spot[hidden],
 #bubble[hidden],
-#banner[hidden],
 #brief[hidden],
 #groom-meter[hidden] {
   display: none !important;
@@ -577,6 +582,37 @@ canvas {
 
 .tablet-head { border-bottom: 2px solid #3a2a22; }
 .tablet-head span { color: #c8b4a4; flex: 1; }
+.tablet-lesson {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid #f1b56c;
+  background: #3a2a22;
+  color: #fff2d8;
+}
+.tablet-lesson p { margin: 0 0 6px; }
+.tablet-lesson p:last-child { margin-bottom: 0; }
+.tablet-lesson h3 { margin: 0 0 7px; }
+.guest-club { display: block; margin-bottom: 3px; color: #6b3579; font-size: 12px; font-weight: 650; }
+#shift-report {
+  box-sizing: border-box;
+  width: min(460px, calc(100% - 32px));
+  padding: clamp(16px, 4vw, 28px);
+  border: 1px solid #53677d;
+  border-radius: 14px;
+  background: #16202d;
+  color: #f4f4f0;
+  box-shadow: 0 14px 36px #07121d66;
+}
+#shift-report::backdrop { background: #09121bbf; }
+#shift-title { margin: 0 0 18px; font-size: 24px; }
+.shift-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; margin: 0 0 20px; }
+.shift-stats div { padding: 10px 12px; border: 1px solid #53677d; border-radius: 8px; }
+.shift-stats dt { font-size: 13px; color: #c0cede; }
+.shift-stats dd { margin: 5px 0 0; color: #ffd498; font-size: 21px; font-weight: 700; }
+#shift-tip { margin: 0 0 16px; color: #dce5ef; font-size: 14px; line-height: 1.4; }
+.shift-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.shift-actions #shift-sleep { background: #eec08a; border-color: #eec08a; color: #24202b; font-weight: 650; }
+.shift-actions #shift-stay { background: transparent; border: 1px solid #53677d; padding: 8px 12px; border-radius: 8px; color: #f4f4f0; }
 #tablet-close { margin-left: auto; background: transparent; border: 1px solid #6a5144; border-radius: 8px; padding: 4px 8px; cursor: pointer; }
 
 #tablet-tabs button[aria-pressed="true"] {
@@ -674,7 +710,6 @@ body:has(#launch:not([hidden])) .walk,
 body:has(#launch:not([hidden])) .goal,
 body:has(#launch:not([hidden])) #spot,
 body:has(#launch:not([hidden])) #brief,
-body:has(#launch:not([hidden])) #banner,
 body:has(#launch:not([hidden])) #computer-prompt,
 body:has(#launch:not([hidden])) #door-prompt,
 body:has(#launch:not([hidden])) #lift-prompt,
@@ -916,6 +951,7 @@ body:has(#launch:not([hidden])) #letter-hold {
 .key-list li { margin: 4px 0; }
 
 @media (max-width: 720px) {
+  #brief { left: max(10px, env(safe-area-inset-left)); width: min(340px, calc(100% - 20px)); }
   .top, .stats { flex-wrap: wrap; }
   h1 { font-size: 22px; }
   #spot { position: static; width: auto; margin-top: 8px; }

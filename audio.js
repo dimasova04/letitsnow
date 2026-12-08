@@ -247,6 +247,13 @@
     tone(f * 1.5, now, 0.32, "sine", sfxGain, 0.04);
   }
 
+  function receipt() {
+    if (sfxVol <= 0 || !ctx || ctx.state !== "running") return;
+    const now = ctx.currentTime;
+    tone(523.25, now, 0.19, "triangle", sfxGain, 0.10);
+    tone(783.99, now + 0.065, 0.24, "sine", sfxGain, 0.075);
+  }
+
   window.SnowAudio = {
     setVolume: setVolume,
     setMusic: setMusic,
@@ -255,6 +262,7 @@
     menu: menu,
     syncDay: syncDay,
     hum: hum,
+    receipt: receipt,
     engine: engine,
   };
 })();
