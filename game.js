@@ -19,6 +19,7 @@
   const q = new URLSearchParams(location.search);
   const speed = Math.max(1, Number(q.get("speed")) || 1);
   const auto = q.get("auto") === "1";
+  const debug = auto || q.get("debug") === "1";
 
   const els = {
     line: document.getElementById("resort-line"),
@@ -48,10 +49,11 @@
     shiftReport: document.getElementById("shift-report"),
   };
 
-  let state = loadState();
+  let lastSaveText = null;
+  let state = loadState(q.get("fresh") === "1");
   const EYE = 1.61;
   const WALK = 3.4;
-  const PARK = { x: -5.4, z: -1.1, yaw: 0.4 };
+  const PARK = { x: -5.4, z: -1.1, yaw: -0.62 };
   const TABLE = { x: -1.55, z: 2.35 };
   const SKI_RACK = { x: -2.55, z: 2.4 };
   const BOARD_RACK = { x: 2.55, z: 4.55 };
@@ -95,6 +97,8 @@
   let bladeDown = false;
   let strips = [];
   let doorsOpen = false;
+  let hasSession = false;
+  let saveWarning = false;
   const held = {};
   let briefSig = "";
   let introHandoffUntil = 0;
@@ -154,17 +158,25 @@
     s.intro.started = true;
     return s;
   }
-  function loadState() {
-    if (q.get("fresh") === "1") localStorage.removeItem(SAVE);
-    let saved = null;
+  function savedText() {
+    try { return localStorage.getItem(SAVE); } catch (e) { return null; }
+  }
+  function readSave(text = savedText()) {
     try {
-      const raw = JSON.parse(localStorage.getItem(SAVE) || "null");
-      if (raw && raw.pairs && raw.staff && raw.phase) {
-        if (!raw.intro) raw.intro = { done: true };
-        if (raw.intro && raw.intro.letter == null && raw.intro.started) raw.intro.letter = true;
-        saved = raw;
-      }
-    } catch (e) { /* fresh morning */ }
+      const raw = JSON.parse(text || "null");
+      if (raw && raw.pairs && raw.staff && ["groom", "open", "shut"].includes(raw.phase) &&
+          Number.isInteger(raw.resort) && R.RESORTS[raw.resort] && Number.isInteger(raw.day) && raw.day > 0) return raw;
+    } catch (e) { /* A missing or unreadable save can be recovered with a new game. */ }
+    return null;
+  }
+  function loadState(fresh) {
+    if (fresh) {
+      try { localStorage.removeItem(SAVE); } catch (e) { /* Storage is unavailable. */ }
+    }
+    lastSaveText = savedText();
+    const saved = readSave(lastSaveText);
+    if (saved && !saved.intro) saved.intro = { done: true };
+    if (saved && saved.intro.letter == null && saved.intro.started) saved.intro.letter = true;
     const next = saved || setupIntro(R.freshState());
     R.ensureModel(next);
     if (next.phase === "open") next.dayClock = true;
@@ -176,38 +188,26 @@
     return next;
   }
   function hasSave() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(SAVE) || "null");
-      return !!(raw && raw.pairs && raw.staff && raw.phase);
-    } catch (e) {
-      return false;
-    }
+    return hasSession || !!readSave();
   }
   function paintContinue() {
     const btn = document.getElementById("launch-continue");
-    if (btn) btn.hidden = false;
+    if (btn) btn.hidden = !hasSave();
   }
   function freshMorning() {
-    localStorage.removeItem(SAVE);
     state = setupIntro(R.freshState());
     R.ensureModel(state);
-    driving = false;
-    bladeDown = false;
-    strips = [];
-    doorsOpen = false;
+    sleepAnim = null;
+    const fade = document.getElementById("sleep-fade");
+    if (fade) fade.style.opacity = "0";
+    clearMovement();
     cart = [];
     promptsHidden = false;
     introHandoffUntil = 0;
-    const born = spawnCam();
-    cam.x = born.x;
-    cam.z = born.z;
-    cam.yaw = born.yaw;
-    cam.pitch = born.pitch;
-    drivePose.x = PARK.x;
-    drivePose.z = PARK.z;
-    drivePose.yaw = PARK.yaw;
+    restoreScene();
     buckets.length = 0;
-    persist();
+    earnedMark = 0;
+    persist(true);
   }
   function introOn() { return !!(state.intro && !state.intro.done); }
   function nearMachine() {
@@ -216,8 +216,53 @@
     const dz = cam.z - drivePose.z;
     return dx * dx + dz * dz < 9;
   }
-  function persist() {
-    localStorage.setItem(SAVE, JSON.stringify(state));
+  function persist(replace) {
+    state.scene = { player: cam, machine: drivePose, groomed: strips, doorsOpen: doorsOpen, driving: driving, bladeDown: bladeDown };
+    try {
+      if (!replace && localStorage.getItem(SAVE) !== lastSaveText) {
+        if (!saveWarning) say("Сохранение обновилось в другой вкладке. Перезагрузите страницу, чтобы продолжить с него.");
+        saveWarning = true;
+        return;
+      }
+      const next = JSON.stringify(state);
+      localStorage.setItem(SAVE, next);
+      lastSaveText = next;
+      saveWarning = false;
+    } catch (e) {
+      if (!saveWarning) say("Сохранение недоступно. Прогресс хранится до закрытия страницы.");
+      saveWarning = true;
+    }
+  }
+  function restoreScene() {
+    cam = spawnCam();
+    Object.assign(drivePose, PARK);
+    driving = false;
+    bladeDown = false;
+    strips = [];
+    doorsOpen = false;
+    const saved = state.scene;
+    if (!saved) return;
+    doorsOpen = saved.doorsOpen === true;
+    const player = saved.player;
+    if (player && [player.x, player.z, player.yaw, player.pitch].every(Number.isFinite) && walkable(player.x, player.z)) {
+      cam.x = player.x;
+      cam.z = player.z;
+      cam.yaw = player.yaw;
+      cam.pitch = Math.max(-1.15, Math.min(1.15, player.pitch));
+    }
+    const machine = saved.machine;
+    if (machine && [machine.x, machine.z, machine.yaw].every(Number.isFinite) && inDrive(machine.x, machine.z)) {
+      drivePose.x = machine.x;
+      drivePose.z = machine.z;
+      drivePose.yaw = machine.yaw;
+      driving = saved.driving === true;
+      bladeDown = driving && saved.bladeDown === true;
+    }
+    if (Array.isArray(saved.groomed)) {
+      strips = saved.groomed.slice(-160).filter(function (s) {
+        return s && [s.x, s.z, s.w, s.l].every(Number.isFinite) && s.w > 0 && s.w <= 4 && s.l > 0 && s.l <= GUIDE.z1 - GUIDE.z0;
+      });
+    }
   }
   function say(text) {
     if (!text) return;
@@ -250,6 +295,7 @@
       if (e.type === "morning") {
         if (driving) dismount();
         resetPass();
+        Object.assign(drivePose, PARK);
       }
     });
     if (tabletOpen && events && events.length) paintTablet();
@@ -304,6 +350,16 @@
     if (x >= 4.5 && x <= 9.9 && z >= 0.45 && z <= 4.75) return true;
     if (z <= 0.25 && z >= -125 && Math.abs(x) <= 24) return true;
     return false;
+  }
+  function walkBy(dx, dz) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.18));
+    for (let i = 0; i < steps; i++) {
+      const nx = cam.x + dx / steps;
+      const nz = cam.z + dz / steps;
+      if (walkable(nx, nz)) { cam.x = nx; cam.z = nz; }
+      else if (walkable(nx, cam.z)) cam.x = nx;
+      else if (walkable(cam.x, nz)) cam.z = nz;
+    }
   }
   function groundY(x, z) {
     const by = -z - 15;
@@ -362,6 +418,10 @@
     if (!walkable(px, pz)) {
       px = drivePose.x - sx * 1.35;
       pz = drivePose.z - sz * 1.35;
+      if (!walkable(px, pz)) {
+        px = drivePose.x;
+        pz = drivePose.z;
+      }
     }
     cam.x = px;
     cam.z = pz;
@@ -535,6 +595,7 @@
     state.metersLeft = 0;
     if (!state.groomReward) {
       state.groomReward = true;
+      state.groomRewardPaid = true;
       state.cash = (state.cash || 0) + R.GROOM_REWARD;
     }
     if (!state.liftRepaired && state.cash >= R.LIFT_REPAIR) state.cash -= R.LIFT_REPAIR;
@@ -771,6 +832,7 @@
       return "Нажмите F, чтобы поставить в ячейку";
     }
     if (!hands && (gazeIs("orderBox", 3.4) || nearestBox())) return "Нажмите F, чтобы взять коробку";
+    if (!hands && gazeIs("returner", 4) && state.returns.length) return "Нажмите F, чтобы забрать возврат";
     if (state.phase !== "open") return "";
     if (!hands && gazeIs("skiRack", 3.4) && guest && guest.kind === "gear" && !guest.gotGear && R.GEAR[guest.gear] && R.GEAR[guest.gear].cat === "ski") {
       return "Нажмите F, чтобы взять лыжи";
@@ -781,7 +843,6 @@
     if (!hands && gazeIs("pass", 3.4) && guest && !guest.gotPass && (guest.kind === "pass" || guest.kind === "gear")) {
       return "Нажмите F, чтобы взять скипас";
     }
-    if (!hands && gazeIs("returner", 4) && state.returns && state.returns.length) return "Нажмите F, чтобы забрать возврат";
     if (state.till && atCounter() && !gazeIs("skiRack", 3.4) && !gazeIs("boardRack", 3.4) && !gazeIs("pass", 3.4)) return "Нажмите F, чтобы забрать деньги";
     if (hands && hands.kind === "pass") return "Отдайте скипас гостю или верните в пачку";
     if (hands && (hands.kind === "pair" || hands.kind === "return")) return "Отдайте гостю или положите в ячейку";
@@ -833,6 +894,11 @@
     }
     const awayKind = hit && hit.kind;
     if (!hands && gazeIs("orderBox", 3.4, hit)) return pickupBox(gazedBox(hit));
+    if (!hands && gazeIs("returner", 4, hit) && state.returns.length) {
+      take(R.takeReturn(state));
+      persist();
+      return true;
+    }
     if (state.phase !== "open") {
       if (!hands && nearestBox() && awayKind !== "closedSign" && awayKind !== "skiRack" && awayKind !== "boardRack") return pickupBox();
       return false;
@@ -850,11 +916,6 @@
     }
     if (!hands && gazeIs("pass", 3.4, hit)) {
       take(R.takePassCard(state));
-      persist();
-      return true;
-    }
-    if (!hands && gazeIs("returner", 4, hit) && state.returns && state.returns.length) {
-      take(R.takeReturn(state));
       persist();
       return true;
     }
@@ -978,7 +1039,7 @@
       (progress.paid ? ". Премия +" + stars(plan.reward) + ". " : ". ") : "";
     document.getElementById("shift-tip").textContent = result + recommendation;
     els.shiftReport.showModal();
-    Object.keys(held).forEach(function (k) { held[k] = false; });
+    clearMovement();
     releaseLook();
   }
   function sleepAfterReport() {
@@ -1024,7 +1085,6 @@
     return (state.rentals || []).some(function (r) { return r && r.left > 0; });
   }
   function shutShop() {
-    take(R.sendGuestsHome(state));
     state.phase = "shut";
     state.waitLastGuest = false;
     say("Магазин закрыт. Кровать в комнате отдыха.");
@@ -1033,6 +1093,7 @@
   function pressClosedSign() {
     if (state.phase === "open") {
       if (R.canCloseShift(state)) {
+        take(R.sendGuestsHome(state));
         if (skiersOut()) {
           state.waitLastGuest = true;
           say("Дождитесь последнего гостя");
@@ -1078,6 +1139,7 @@
   let letterOpen = false;
   function openLetter() {
     letterOpen = true;
+    clearMovement();
     const hold = document.getElementById("letter-hold");
     const sheet = document.getElementById("letter");
     if (hold) hold.hidden = true;
@@ -1382,14 +1444,16 @@
       const shut = state.phase === "shut";
       const guestNow = state.queue && state.queue[0];
       const canRefuse = !!(guestNow && state.phase === "open" && R.refuseReason(state, guestNow));
-      const serveHint = !promptsHidden && !night && !shut ? counterHint() : "";
+      const serveHint = !promptsHidden ? counterHint() : "";
       const openLook = !serveHint && !night && !shut && (
         (lookKind === "closedSign" && state.phase !== "open") ||
         (lookKind === "computer" && atComputer() && !state.hands && !heldBox()) ||
         (lookKind === "garageTerminal" && !state.hands && !heldBox())
       );
       let hint = "";
-      if (serveHint) {
+      if (!promptsHidden && lookKind === "injured") {
+        hint = "Нажмите F, чтобы помочь лыжнику";
+      } else if (serveHint) {
         hint = serveHint;
       } else if (!promptsHidden && canRefuse && atCounter()) {
         hint = "Нажмите E, чтобы отказать";
@@ -1704,7 +1768,7 @@
     hudSig = "";
     paintSpot();
     releaseLook();
-    Object.keys(held).forEach(function (k) { held[k] = false; });
+    clearMovement();
     loadSettings();
   }
 
@@ -1716,6 +1780,7 @@
     const computerLabel = document.querySelector("#tablet .tablet-head span");
     if (computerLabel) computerLabel.textContent = tabletTab === "garage" ? "терминал техники" : "компьютер";
     if (tabletOpen) {
+      clearMovement();
       if (state.intro && !state.intro.done && introStep() === "desk") state.intro.desk = true;
       releaseLook();
       paintTablet();
@@ -2167,10 +2232,13 @@
       window.SnowAudio.setMusic(music / 100);
       window.SnowAudio.setSfx(sfx / 100);
     }
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sens: sens, music: music, sfx: sfx }));
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sens: sens, music: music, sfx: sfx }));
+    } catch (e) { /* Settings still apply for the current session. */ }
   }
 
   function showMainMenu() {
+    if (playing) persist();
     playing = false;
     if (els.shiftReport.open) els.shiftReport.close();
     settingsOpen = false;
@@ -2185,7 +2253,7 @@
     if (hold) hold.hidden = true;
     spot = null;
     if (els.spot) { els.spot.hidden = true; els.spot.innerHTML = ""; }
-    Object.keys(held).forEach(function (k) { held[k] = false; });
+    clearMovement();
     if (document.exitPointerLock) document.exitPointerLock();
     if (window.SnowAudio && window.SnowAudio.engine) window.SnowAudio.engine(false, 0);
     const home = document.getElementById("launch-home");
@@ -2207,7 +2275,13 @@
 
   function beginPlay() {
     if (playing) return;
+    if (!hasSession && lastSaveText !== savedText()) {
+      state = loadState();
+      restoreScene();
+      earnedMark = state.earned;
+    }
     playing = true;
+    hasSession = true;
     state.playSchedule = true;
     if (!state.scheduledShift) {
       take(R.parkCounter(state));
@@ -2244,7 +2318,7 @@
     lastTick = now;
     if (dt > 0) {
       if (sleepAnim) updateSleep(dt);
-      else if (driving) {
+      else if (!tabletOpen && !letterOpen && !spot && driving) {
         const stats = R.machineStats(state);
         let throttle = 0;
         if (forwardHeld()) throttle += 1;
@@ -2263,7 +2337,7 @@
         else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
         const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
         if (bladeDown && moved > 0.001 && (nearLane(ox, oz) || nearLane(drivePose.x, drivePose.z))) stampStrip(oz, drivePose.z);
-      } else {
+      } else if (!tabletOpen && !letterOpen && !spot) {
         let fwd = 0;
         let strafe = 0;
         if (forwardHeld()) fwd += 1;
@@ -2279,11 +2353,7 @@
           const rx = Math.cos(cam.yaw);
           const rz = -Math.sin(cam.yaw);
           const dist = WALK * dt;
-          const nx = cam.x + (fx * fwd + rx * strafe) / len * dist;
-          const nz = cam.z + (fz * fwd + rz * strafe) / len * dist;
-          if (walkable(nx, nz)) { cam.x = nx; cam.z = nz; }
-          else if (walkable(nx, cam.z)) cam.x = nx;
-          else if (walkable(cam.x, nz)) cam.z = nz;
+          walkBy((fx * fwd + rx * strafe) / len * dist, (fz * fwd + rz * strafe) / len * dist);
         }
       }
       if (introOn() && !state.intro.left && cam.z < 0.35) {
@@ -2393,6 +2463,16 @@
     }
   }
 
+  function helpSkier(hit) {
+    const insideShop = !driving && cam.z >= 0.4 && cam.z <= 5.85 && Math.abs(cam.x) <= 3.35;
+    if (!insideShop) {
+      say("Знак виден из окна магазина");
+      return;
+    }
+    take(R.help(state, hit.id));
+    persist();
+  }
+
   canvas.addEventListener("click", function (e) {
     if (!canLook() || !world || e.button !== 0) return;
     const locked = document.pointerLockElement === canvas;
@@ -2402,13 +2482,7 @@
       return;
     }
     if (picked.kind === "injured") {
-      const insideShop = !driving && cam.z >= 0.4 && cam.z <= 5.85 && Math.abs(cam.x) <= 3.35;
-      if (!insideShop) {
-        say("Знак виден из окна магазина");
-        return;
-      }
-      take(R.help(state, picked.id));
-      persist();
+      helpSkier(picked);
       return;
     }
     if (["pass", "guest", "returner", "orderBox", "skiRack", "boardRack", "till"].includes(picked.kind)) {
@@ -2473,6 +2547,7 @@
     const t = e.target;
     if (t.id === "launch-continue") { beginPlay(); return; }
     if (t.id === "launch-start") {
+      if (hasSave() && !window.confirm("Начать новую игру? Текущее сохранение будет заменено.")) return;
       freshMorning();
       beginPlay();
       return;
@@ -2544,6 +2619,9 @@
     return code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD" ||
       code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight";
   }
+  function clearMovement() {
+    Object.keys(held).forEach(function (key) { held[key] = false; });
+  }
   function forwardHeld() { return !!(held.KeyW || held.ArrowUp || held.w); }
   function backHeld() { return !!(held.KeyS || held.ArrowDown || held.s); }
   function leftHeld() { return !!(held.KeyA || held.ArrowLeft || held.a); }
@@ -2569,30 +2647,39 @@
   }
 
   window.addEventListener("keydown", function (e) {
-    if (!playing || sleepAnim || els.shiftReport.open) return;
+    if (!playing || sleepAnim || els.shiftReport.open || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = (e.key || "").toLowerCase();
     const code = e.code || "";
-    if (key === "tab") {
-      e.preventDefault();
-      if (!atComputer()) { say("Компьютер в комнате отдыха"); return; }
-      openTablet(!tabletOpen);
-      return;
-    }
     if (key === "escape") {
-      e.preventDefault();
       if (performance.now() - pauseFromUnlock < 400) return;
       if (document.pointerLockElement) return;
+      e.preventDefault();
+      if (tabletOpen) { openTablet(false); return; }
+      if (letterOpen) { closeLetter(); return; }
+      if (spot) { spot = null; hudSig = ""; paintSpot(); return; }
       openSettings(!settingsOpen);
       return;
     }
-    if (settingsOpen) return;
+    if (settingsOpen || tabletOpen || spot) return;
+    if (letterOpen) {
+      if (!e.repeat && (code === "KeyE" || code === "Enter" || code === "NumpadEnter" || code === "Space")) {
+        e.preventDefault();
+        closeLetter();
+      }
+      return;
+    }
+    if (key === "tab" && atComputer() && !state.hands && !heldBox()) {
+      e.preventDefault();
+      openTablet(true);
+      return;
+    }
     if (moveCode(code)) {
       held[code] = true;
       e.preventDefault();
     }
     if (e.repeat) return;
     if (code === "KeyH") { togglePrompts(); return; }
-    if (code === "KeyJ" || key === "j") { skipToCounter(); return; }
+    if (debug && (code === "KeyJ" || key === "j")) { skipToCounter(); return; }
     if (code === "Enter" || code === "NumpadEnter") { e.preventDefault(); continueStep(); return; }
     if (code === "Space" || key === " ") {
       e.preventDefault();
@@ -2601,10 +2688,13 @@
       return;
     }
     if (code === "KeyF" || code === "KeyB" || key === "f" || key === "b") {
-      if (tabletOpen && tabletTab === "garage") { toggleTechTerminal(); return; }
       const lookF = !driving && world && world.gaze ? world.gaze() : null;
       const kindF = lookF && lookF.kind;
       if (driving) { act("blade"); return; }
+      if (kindF === "injured") { helpSkier(lookF); return; }
+      if (kindF === "bed" || (state.phase === "shut" && nearPoint(BED, 1.8))) { startBedSleep(); return; }
+      if (kindF === "closedSign") { pressClosedSign(); return; }
+      if (kindF === "lift") { act("lift-start"); return; }
       const carrying = !!(state.hands && (state.hands.kind === "pair" || state.hands.kind === "return" || state.hands.kind === "pass")) || !!heldBox();
       if (kindF === "orderBox" || kindF === "skiRack" || kindF === "boardRack" || kindF === "pass" || kindF === "guest" || kindF === "returner") {
         if (handsAct()) return;
@@ -2619,9 +2709,6 @@
         toggleTechTerminal();
         return;
       }
-      if (kindF === "bed" || (state.phase === "shut" && nearPoint(BED, 1.8))) { startBedSleep(); return; }
-      if (kindF === "closedSign") { pressClosedSign(); return; }
-      if (kindF === "lift") { act("lift-start"); return; }
       if (handsAct()) return;
       if (nearMachine()) act("blade");
       return;
@@ -2629,8 +2716,7 @@
     if (code === "KeyG" || key === "g") act("drive");
     if (code === "KeyE" || key === "e") {
       if (introOn() && state.intro && !state.intro.letter) {
-        if (letterOpen) closeLetter();
-        else openLetter();
+        openLetter();
         return;
       }
       if (!driving && atCounter() && state.queue[0] && R.refuseReason(state, state.queue[0])) {
@@ -2651,9 +2737,8 @@
     if (e.code) held[e.code] = false;
     if (e.key) held[e.key.toLowerCase()] = false;
   });
-  window.addEventListener("blur", function () {
-    Object.keys(held).forEach(function (k) { held[k] = false; });
-  });
+  window.addEventListener("blur", clearMovement);
+  window.addEventListener("pagehide", function () { if (playing) persist(); });
 
   window.addEventListener("resize", fit);
   const tabBtn = document.getElementById("tab-btn");
@@ -2683,6 +2768,7 @@
       if (/music|sfx/.test(pair[0]) && window.SnowAudio) window.SnowAudio.start();
     });
   });
+  restoreScene();
   paintContinue();
   if (!auto && window.SnowAudio) window.SnowAudio.menu(true);
   const launchEl = document.getElementById("launch");

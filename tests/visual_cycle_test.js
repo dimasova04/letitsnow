@@ -10,7 +10,20 @@ const {
   liftGuestX,
   liftTowVisible,
   stockCounts,
+  chaseDistance,
 } = require('../world3d.js');
+
+test('the chase camera shortens in front of a building and reaches its full distance on the slope', () => {
+  const { Box3, Ray, Vector3 } = require('../vendor/three.min.js');
+  const shop = new Box3(new Vector3(-4.46, 0, -0.46), new Vector3(4.46, 3.58, 6.46));
+  const ray = new Ray(new Vector3(-5.4, 1.65, -1.1), new Vector3(4.28, 3.95, 10.13).normalize());
+  const hit = new Vector3();
+  const clear = chaseDistance(ray, 11.7, [shop], hit);
+  assert.ok(clear > 2 && clear < 3);
+  assert.ok(!shop.containsPoint(ray.at(clear, new Vector3())));
+  ray.origin.set(15.9, 6, -45);
+  assert.equal(chaseDistance(ray, 11.7, [shop], hit), 11.7);
+});
 
 test('night appears only during the sleep transition', () => {
   assert.equal(sleepNight(undefined), 0);

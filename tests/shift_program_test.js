@@ -116,3 +116,31 @@ test('closing time preserves a last order and older saves keep their current shi
   R.tick(state, 43, { manualClose: true });
   assert.equal(R.canCloseShift(state), true);
 });
+
+test('the first grooming reward is paid only once, including after spending it all', () => {
+  const state = R.freshState();
+  state.intro = { done: false };
+  state.metersLeft = 0;
+  R.tick(state, 1, { holdClosed: true });
+  assert.equal(state.cash, R.GROOM_REWARD);
+  state.cash = 0;
+  R.tick(state, 1, { holdClosed: true });
+  assert.equal(state.cash, 0);
+});
+
+test('later shifts do not send orders for disabled gear or unavailable trainers', () => {
+  const state = R.freshState();
+  state.playSchedule = true;
+  state.day = 6;
+  openShift(state);
+  const rng = R.makeRng(12);
+  const requests = [];
+  for (let i = 0; i < 80; i += 1) {
+    state.spawnIn = 0;
+    state.queue = [];
+    R.tick(state, 0.1, { rng });
+    requests.push(state.queue[0]);
+  }
+  assert.ok(requests.some((guest) => guest.kind === 'gear'));
+  assert.ok(requests.every((guest) => guest.kind !== 'trainer' && !R.gearLater(guest.gear)));
+});
