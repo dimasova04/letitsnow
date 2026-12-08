@@ -592,6 +592,8 @@ canvas {
 .tablet-lesson p { margin: 0 0 6px; }
 .tablet-lesson p:last-child { margin-bottom: 0; }
 .tablet-lesson h3 { margin: 0 0 7px; }
+#tablet-hint { flex-shrink: 0; margin: 0 12px 4px; }
+#tablet-hint button { margin: 2px 0; }
 .guest-club { display: block; margin-bottom: 3px; color: #6b3579; font-size: 12px; font-weight: 650; }
 #shift-report {
   box-sizing: border-box;
@@ -622,6 +624,7 @@ canvas {
 }
 
 #tablet-body {
+  min-height: 0;
   overflow: auto;
   padding: 8px 12px 16px;
 }

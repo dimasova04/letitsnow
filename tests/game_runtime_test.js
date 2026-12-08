@@ -38,8 +38,21 @@ function launch({ storage = new Map(), blocked = false, confirm = () => false } 
     createElement: eventTarget,
     querySelector: node,
   });
+  node('game-settings').hidden = true;
+  let mouseCaptures = 0;
+  let pointerAllowed = true;
+  node('view').requestPointerLock = () => {
+    mouseCaptures++;
+    if (!pointerAllowed) return;
+    document.pointerLockElement = node('view');
+    document.dispatch('pointerlockchange');
+  };
+  document.exitPointerLock = () => {
+    document.pointerLockElement = null;
+    document.dispatch('pointerlockchange');
+  };
   let aim = null;
-  const world = { frame: noop, resize: noop, gaze: () => aim };
+  const world = { frame: noop, resize: noop, gaze: () => aim, pick: () => aim };
   const window = Object.assign(eventTarget(), { Resort, confirm, ShopWorld: { create: () => world } });
   function checkStorage() { if (blocked) throw new Error('Storage unavailable'); }
   let now = 1000;
@@ -59,11 +72,19 @@ function launch({ storage = new Map(), blocked = false, confirm = () => false } 
     game: window.SNOW,
     node,
     click: (id) => document.body.dispatch('click', { target: { id } }),
+    clickTablet: (kind, value) => document.body.dispatch('click', {
+      target: { closest: (selector) => selector === '[data-' + kind + ']' ? { dataset: { [kind]: value } } : null },
+    }),
     press: (code, key = code.slice(3).toLowerCase()) => window.dispatch('keydown', { code, key, preventDefault: noop }),
     release: (code) => window.dispatch('keyup', { code }),
     leave: () => window.dispatch('pagehide'),
     aim: (kind, id) => { aim = { kind, id, distance: 1.5 }; },
     tick: (ms = 250) => nextFrame(now += ms),
+    captureMouse: () => node('view').requestPointerLock(),
+    mouseCaptures: () => mouseCaptures,
+    allowPointer: (allowed) => { pointerAllowed = allowed; },
+    clickView: () => node('view').dispatch('click', { button: 0 }),
+    moveMouse: () => document.dispatch('mousemove', { movementX: 20, movementY: 0 }),
   };
 }
 
@@ -116,8 +137,59 @@ test('walking and debug shortcuts do not change the world while a computer is op
   assert.equal(session.game.state.intro.groomed, false);
   session.press('Escape', 'Escape');
   assert.equal(session.node('tablet').hidden, true);
-  assert.equal(session.node('game-settings').hidden, false);
+  assert.equal(session.node('game-settings').hidden, true);
   assert.equal(session.game.state.cash, 0);
+});
+
+test('closing either terminal restores mouse control and a retry click does not reopen it', () => {
+  for (const kind of ['computer', 'garageTerminal']) {
+    const state = Resort.freshState();
+    state.intro = { done: true };
+    state.scene = { player: { x: 5.75, z: 3.15, yaw: 0, pitch: 0 } };
+    const session = launch({ storage: save(state) });
+    session.click('launch-continue');
+    session.captureMouse();
+    session.aim(kind);
+    session.press('KeyF');
+    assert.equal(session.node('tablet').hidden, false);
+
+    session.allowPointer(kind === 'computer');
+    if (kind === 'computer') session.click('tablet-close');
+    else session.press('Escape', 'Escape');
+    assert.equal(session.node('tablet').hidden, true);
+    assert.equal(session.mouseCaptures(), 2);
+    if (kind === 'garageTerminal') {
+      session.allowPointer(true);
+      session.clickView();
+      assert.equal(session.mouseCaptures(), 3);
+      assert.equal(session.node('tablet').hidden, true);
+    }
+    const yaw = session.game.frameOpts().camera.yaw;
+    session.moveMouse();
+    assert.notEqual(session.game.frameOpts().camera.yaw, yaw);
+  }
+});
+
+test('the first-order tutorial stays in the computer through tabs, cart and delivery', () => {
+  const state = Resort.freshState();
+  state.cash = 900;
+  state.metersLeft = 0;
+  state.liftRunning = state.liftRepaired = true;
+  state.intro = { done: false, started: true, letter: true, groomed: true };
+  const session = launch({ storage: save(state) });
+  session.click('launch-continue');
+  session.game.openTablet(true);
+  const hint = session.node('tablet-hint');
+  assert.equal(hint.hidden, false);
+  assert.match(hint.innerHTML, /Учебные лыжи 1\/5.*сноуборды 0\/5/);
+  session.clickTablet('tab', 'map');
+  assert.match(hint.innerHTML, /Перейти в магазин лыж/);
+  session.clickTablet('tab', 'shop');
+  session.clickTablet('act', 'starter-cart');
+  assert.match(hint.innerHTML, /Учебные лыжи 5\/5.*сноуборды 5\/5/);
+  assert.match(hint.innerHTML, /Заказать/);
+  session.clickTablet('act', 'order');
+  assert.match(hint.innerHTML, /Заказ на столе в зале/);
 });
 
 test('continuing from a save restores the current groomed tracks and parked machine', () => {
@@ -147,6 +219,15 @@ test('continuing from a save restores the current groomed tracks and parked mach
   assert.equal(resumed.game.frameOpts().strips.length, 1);
 });
 
+test('a saved achievement identifies the individual award shown in the cabinet', () => {
+  const state = Resort.freshState();
+  state.ach = { ski2: 1, board1: 1, earn3: 1, save2: 1 };
+  const session = launch({ storage: save(state) });
+  session.click('launch-continue');
+  assert.deepEqual(Array.from(session.game.frameOpts().awards, (award) => award.id),
+    ['earn3', 'ski2', 'board1', 'save2']);
+});
+
 test('a slow frame cannot skip over the closed entrance', () => {
   const state = Resort.freshState();
   state.scene = { player: { x: 0.15, z: -0.21, yaw: Math.PI, pitch: 0 }, doorsOpen: false };
@@ -161,10 +242,106 @@ test('a slow frame cannot skip over the closed entrance', () => {
   assert.ok(session.game.frameOpts().camera.z >= 0.4);
 });
 
+test('reading the letter pauses camera movement and closing it needs no mouse click', () => {
+  for (const alreadyCaptured of [true, false]) {
+    const session = launch();
+    session.click('launch-start');
+    if (alreadyCaptured) session.captureMouse();
+    session.press('KeyE');
+    assert.equal(session.node('letter').hidden, false);
+    const yaw = session.game.frameOpts().camera.yaw;
+    session.moveMouse();
+    assert.equal(session.game.frameOpts().camera.yaw, yaw);
+
+    session.press('Enter', 'Enter');
+    assert.equal(session.node('letter').hidden, true);
+    assert.equal(session.mouseCaptures(), 1);
+    session.moveMouse();
+    assert.notEqual(session.game.frameOpts().camera.yaw, yaw);
+  }
+});
+
+test('holding either Shift runs and releasing it restores walking speed', () => {
+  const state = Resort.freshState();
+  state.scene = { player: { x: 0, z: -10, yaw: 0, pitch: 0 } };
+  const session = launch({ storage: save(state) });
+  session.click('launch-continue');
+  session.press('KeyW');
+  let z = -10;
+  for (const [shift, expectedSpeed] of [[null, 3.4], ['ShiftLeft', 5.4], ['ShiftRight', 5.4], [null, 3.4]]) {
+    if (shift) session.press(shift, 'Shift');
+    session.tick();
+    const nextZ = session.game.frameOpts().camera.z;
+    assert.ok(Math.abs((z - nextZ) / 0.25 - expectedSpeed) < 1e-8);
+    z = nextZ;
+    if (shift) session.release(shift);
+  }
+});
+
+test('raising the blade speeds up the snowmobile and stops grooming', () => {
+  const state = Resort.freshState();
+  state.scene = { machine: { x: 15.9, z: -40, yaw: 0 }, driving: true, bladeDown: false };
+  const session = launch({ storage: save(state) });
+  session.click('launch-continue');
+  const speed = Resort.machineStats(session.game.state).speed;
+  session.press('KeyW');
+  session.tick();
+  const raisedZ = session.game.frameOpts().machineAt.z;
+  assert.ok(Math.abs((-40 - raisedZ) / 0.25 - speed * 1.5) < 1e-8);
+  assert.equal(session.game.frameOpts().strips.length, 0);
+
+  session.press('KeyF');
+  session.tick();
+  const loweredZ = session.game.frameOpts().machineAt.z;
+  assert.ok(Math.abs((raisedZ - loweredZ) / 0.25 - speed) < 1e-8);
+  const [track] = session.game.frameOpts().strips;
+  const guide = session.game.frameOpts().guide[0];
+  const offset = Resort.machineStats(session.game.state).workOffset;
+  assert.ok(Math.abs((track.z - track.l / 2) - (loweredZ - offset)) < 1e-8);
+  assert.ok(Math.abs(guide.cleared[0][0] - (loweredZ - offset)) < 1e-8);
+});
+
+test('garage stops the snowmobile at the back, parks on E and allows driving out after reloading', () => {
+  const state = Resort.freshState();
+  state.intro = { done: true };
+  state.scene = { machine: { x: -7, z: -3, yaw: Math.PI / 2 }, driving: true };
+  const storage = save(state);
+  const session = launch({ storage });
+  session.click('launch-continue');
+  session.press('KeyW');
+  for (let i = 0; i < 10; i++) session.tick();
+  session.release('KeyW');
+  const stopped = session.game.frameOpts().drive;
+  assert.equal(stopped.inGarage, true);
+  assert.ok(stopped.x > -14.54 && stopped.x < -14.25);
+
+  session.press('KeyE');
+  assert.equal(session.game.frameOpts().drive, undefined);
+  assert.equal(session.game.frameOpts().machineAt.inGarage, true);
+  assert.equal(session.game.frameOpts().machineAt.z, -3);
+  assert.equal(session.mouseCaptures(), 1);
+  const yaw = session.game.frameOpts().camera.yaw;
+  session.moveMouse();
+  assert.notEqual(session.game.frameOpts().camera.yaw, yaw);
+
+  const resumed = launch({ storage });
+  resumed.click('launch-continue');
+  assert.equal(resumed.game.frameOpts().machineAt.x, -11.65);
+  resumed.captureMouse();
+  resumed.press('KeyE');
+  resumed.press('KeyW');
+  for (let i = 0; i < 4; i++) resumed.tick();
+  resumed.release('KeyW');
+  assert.equal(resumed.game.frameOpts().drive.inGarage, false);
+  resumed.press('KeyE');
+  assert.equal(resumed.mouseCaptures(), 1);
+  assert.equal(resumed.node('game-settings').hidden, true);
+});
+
 test('a half-prepared slope can be finished after continuing a saved drive', () => {
   const state = Resort.freshState();
   state.intro = { done: false, started: true, letter: true, groomed: false };
-  state.scene = { machine: { x: 15.9, z: -26.4, yaw: 0 }, driving: true, bladeDown: true };
+  state.scene = { machine: { x: 15.9, z: -26.4 + Resort.machineStats(state).workOffset, yaw: 0 }, driving: true, bladeDown: true };
   const storage = save(state);
   const first = launch({ storage });
   first.click('launch-continue');
@@ -182,6 +359,56 @@ test('a half-prepared slope can be finished after continuing a saved drive', () 
   for (let i = 0; i < 55 && !Resort.slopeReady(resumed.game.state); i += 1) resumed.tick();
   assert.equal(Resort.groomPct(resumed.game.state), 100);
   assert.equal(resumed.game.state.cash, Resort.GROOM_REWARD);
+});
+
+test('the computer schedules five lanes and grooming each lane counts only once', () => {
+  const state = Resort.freshState();
+  state.intro = { done: true };
+  state.cash = Resort.SLOPE_EXPANSION_COST;
+  const storage = save(state);
+  const buyer = launch({ storage });
+  buyer.click('launch-continue');
+  buyer.game.openTablet(true);
+  buyer.clickTablet('tab', 'map');
+  buyer.clickTablet('act', 'slope-expansion');
+  assert.equal(buyer.game.state.cash, 0);
+  assert.equal(buyer.game.state.slopeExpansionDay, state.day + 1);
+  assert.equal(buyer.game.frameOpts().guide.length, 1);
+  buyer.clickTablet('act', 'slope-expansion');
+  assert.equal(buyer.game.state.cash, 0);
+
+  const morning = JSON.parse(storage.get(saveKey));
+  morning.day += 1;
+  morning.groomReward = true;
+  morning.scene = { driving: true, bladeDown: true, groomed: [] };
+  storage.set(saveKey, JSON.stringify(morning));
+  for (const [pass, x] of [15.9, 15.9, 12.9, 9.9, 6.9, 3.9].entries()) {
+    const saved = JSON.parse(storage.get(saveKey));
+    saved.scene.machine = { x, z: -25, yaw: 0 };
+    saved.scene.driving = true;
+    saved.scene.bladeDown = true;
+    storage.set(saveKey, JSON.stringify(saved));
+    const driver = launch({ storage });
+    driver.click('launch-continue');
+    const guide = driver.game.frameOpts().guide;
+    assert.equal(guide.length, 5);
+    assert.ok(Math.abs((guide[0].x1 - guide[4].x0) - 15) < 1e-8);
+    driver.press('KeyS');
+    for (let i = 0; i < 10; i++) driver.tick();
+    driver.release('KeyS');
+    driver.press('KeyW');
+    for (let i = 0; i < 90; i++) driver.tick();
+    driver.leave();
+    const percent = Resort.groomPct(driver.game.state);
+    const expected = Math.max(1, pass) * 20;
+    assert.ok(Math.abs(percent - expected) < 0.1, 'pass ' + pass + ': ' + percent);
+    if (expected < 100) {
+      const current = driver.game.frameOpts().guide;
+      assert.equal(current[0].cleared[0][0], current[0].z0);
+      assert.ok(Math.abs(current[0].cleared[0][1] - current[0].z1) < 1e-8);
+      assert.deepEqual(Array.from(current[expected / 20].cleared), []);
+    } else assert.equal(driver.game.frameOpts().guide, null);
+  }
 });
 
 test('a new morning returns the snowmobile to the garage', () => {

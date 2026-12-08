@@ -149,9 +149,13 @@
     { id: "machine4", name: "Профи-ратрак", speedBase: 14.0, speedMax: 20.0, widthBase: 3.0, widthMax: 3.6 },
   ];
   const MACHINE_UPS = 4;
+  // Продольные координаты рабочих кромок в GLB: отвал впереди, волокуша сзади.
+  const WORK_EDGE_OFFSETS = [1.96, -1.60, 1.95, 2.25, 2.55];
   const MACHINE_NEXT = [0, 2400, 9000, 32000, 120000];
   // Resort run is this wide. Morning area is slope length × SLOPE_WIDTH.
   const SLOPE_WIDTH = 30;
+  const WIDE_SLOPE_LANES = 5;
+  const SLOPE_EXPANSION_COST = 2400;
   // Closed palette from Kimi. New colors only through SYNC.md.
   const PAIR_COLORS = [0x2f6fad, 0xc4374a, 0xf4f0e6, 0x1f4d6e, 0xe23e57, 0x234e8a, 0xf2b134, 0x3d8b5f];
   const COLOR_NAMES = ["синий", "красный", "белый", "тёмно-синий", "алый", "васильковый", "жёлтый", "зелёный"];
@@ -198,6 +202,7 @@
       level: machineIndex(state),
       speed: m.speedBase + (m.speedMax - m.speedBase) * k,
       width: m.widthBase + (m.widthMax - m.widthBase) * k,
+      workOffset: WORK_EDGE_OFFSETS[machineIndex(state)],
     };
   }
   function networkMult(index) {
@@ -351,7 +356,10 @@
     return RESORTS[state.resort].slope;
   }
   function slopeArea(state) {
-    return slopeMeters(state) * SLOPE_WIDTH;
+    return slopeMeters(state) * SLOPE_WIDTH * slopeLaneCount(state);
+  }
+  function slopeLaneCount(state) {
+    return state.slopeExpansionDay > 0 && state.day >= state.slopeExpansionDay ? WIDE_SLOPE_LANES : 1;
   }
   // Cleared square meters per second. Zero when nobody is working the slope.
   function groomSpeed(state, o) {
@@ -433,6 +441,8 @@
       day: 1,
       phase: "groom",
       metersLeft: RESORTS[0].slope,
+      slopeExpansionDay: 0,
+      groomCrew: 0,
       dayLeft: DAY_OPEN,
       dayDuration: DAY_OPEN,
       shop: 0,
@@ -1205,6 +1215,7 @@
     if (!first) state.day += 1;
     state.phase = "groom";
     state.metersLeft = slopeMeters(state);
+    state.groomCrew = 0;
     state.queue = [];
     state.injuries = [];
     const wage = dailyWage(state);
@@ -1426,7 +1437,11 @@
         drive: !!opts.drive,
         groomers: state.groomersWorking || 0,
       });
-      if (areaRate > 0) state.metersLeft -= (areaRate / SLOPE_WIDTH) * dt;
+      if (slopeLaneCount(state) > 1 && typeof opts.covered === "number" && !opts.drive) {
+        state.groomCrew = Math.min(1, (state.groomCrew || 0) + areaRate * dt / slopeArea(state));
+      } else if (areaRate > 0) {
+        state.metersLeft -= (areaRate / (SLOPE_WIDTH * slopeLaneCount(state))) * dt;
+      }
       if (typeof opts.covered === "number") {
         const covered = Math.max(0, Math.min(1, opts.covered));
         const spatialLeft = slopeMeters(state) * (1 - covered);
@@ -1749,6 +1764,14 @@
     state.shop += 1;
     events.push(upgradeEvent("Теперь это " + SHOPS[state.shop].name.toLowerCase()));
     return events;
+  }
+
+  function buySlopeExpansion(state) {
+    if (state.slopeExpansionDay > 0) return [{ type: "nope", text: "Расширение склона уже куплено." }];
+    if (state.cash < SLOPE_EXPANSION_COST) return [{ type: "nope", text: "На расширение склона не хватает звёзд." }];
+    state.cash -= SLOPE_EXPANSION_COST;
+    state.slopeExpansionDay = state.day + 1;
+    return [upgradeEvent("С завтрашнего утра склон будет в пять полос. Раскатайте каждую.")];
   }
 
   function buyMachine(state) {
@@ -2528,6 +2551,10 @@
     MACHINE_NEXT: MACHINE_NEXT,
     PAIR_COLORS: PAIR_COLORS,
     SLOPE_WIDTH: SLOPE_WIDTH,
+    WIDE_SLOPE_LANES: WIDE_SLOPE_LANES,
+    SLOPE_EXPANSION_COST: SLOPE_EXPANSION_COST,
+    buySlopeExpansion: buySlopeExpansion,
+    slopeLaneCount: slopeLaneCount,
     ACHIEVEMENTS: ACHIEVEMENTS,
     DAY_MINUTES: DAY_MINUTES,
     DAY_OPEN: DAY_OPEN,

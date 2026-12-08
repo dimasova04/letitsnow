@@ -11,7 +11,20 @@ const {
   liftTowVisible,
   stockCounts,
   chaseDistance,
+  garageSurfaceHeight,
 } = require('../world3d.js');
+
+test('garage floor and ramp support the machine before it crosses the doorway', () => {
+  const floor = { min: { x: -17, z: -6.3 }, max: { x: -7.4, y: 0.16, z: 0.3 } };
+  const snow = -0.35;
+  const height = (x, z = -3) => garageSurfaceHeight(floor, x, z, snow, 2.6);
+  assert.equal(height(-11.65), 0.16);
+  assert.equal(height(-7.7), 0.16); // Вымостка перед воротами, вне внутренней зоны гаража.
+  assert.equal(height(-7.4), 0.16);
+  assert.ok(Math.abs(height(-6.1) - (snow + 0.16) / 2) < 1e-8);
+  assert.equal(height(-4.8), snow);
+  assert.equal(height(-8, -7), snow);
+});
 
 test('the chase camera shortens in front of a building and reaches its full distance on the slope', () => {
   const { Box3, Ray, Vector3 } = require('../vendor/three.min.js');

@@ -83,6 +83,12 @@
     return clear;
   }
 
+  function garageSurfaceHeight(floor, x, z, snow, rampLength) {
+    if (z < floor.min.z || z > floor.max.z || x < floor.min.x || x > floor.max.x + rampLength) return snow;
+    const along = clamp01((x - floor.max.x) / rampLength);
+    return floor.max.y + (snow - floor.max.y) * along;
+  }
+
   const alpineNoise = [
     "float alpineHash(vec2 p) {",
     "  vec3 q = fract(vec3(p.xyx) * 0.1031);",
@@ -432,6 +438,10 @@
     addBox(0.86, 1.15, -0.12, 0.14, 2.3, 0.16, wallMat, true);
     addBox(0, 2.22, -0.12, 1.86, 0.14, 0.16, wallMat, true);
     meshParent = scene;
+    // Общее основание под настилом GLB и его процедурной заменой.
+    const porchStone = mat(0x666a69, { roughness: 0.94 });
+    addBox(0, -0.37, -0.86, 2.42, 0.80, 1.64, porchStone, true);
+    addBox(0, -0.46, -1.78, 2.30, 0.60, 0.46, porchStone, true);
 
     meshParent = fallbackShop;
     for (let i = -3; i <= 3; i++) {
@@ -506,44 +516,93 @@
       addBox(x, 0.79, z - 0.24, 0.36, 0.02, 0.15, mat(0x22262c), false);
     })();
 
-    // Полки наград (SYNC.md «Обучение»): кубки двух видов из opts.awards
-    // { ski, board } — до отдельной комнаты отдыха висят над компьютером.
     const awardRoot = new THREE.Group();
-    awardRoot.name = "award_cups";
-    scene.add(awardRoot);
-    const awardSki = [], awardBoard = [];
-    function makeCup(board) {
-      const g = new THREE.Group();
-      const gold = mat(0xd9a441, { roughness: 0.28, metalness: 0.85 });
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.1), gold);
-      base.position.y = 0.015;
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.022, 0.07, 10), gold);
-      stem.position.y = 0.065;
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.03, 0.1, 12), gold);
-      bowl.position.y = 0.15;
-      const mark = new THREE.Mesh(
-        new THREE.BoxGeometry(board ? 0.05 : 0.014, board ? 0.05 : 0.15, 0.006),
-        mat(board ? 0x22262c : 0xf4f0e6, { roughness: 0.4 })
-      );
-      mark.position.set(0, board ? 0.1 : 0.17, 0.05);
-      g.add(base, stem, bowl, mark);
-      g.traverse(function (o) { o.castShadow = true; });
-      g.visible = false;
-      awardRoot.add(g);
-      return g;
-    }
-    function layAwardCups() {
-      for (let i = 0; i < awardSki.length; i++) {
-        awardSki[i].position.set(-0.28 + i * 0.28, 0.02, 0);
-        awardBoard[i].position.set(-0.28 + i * 0.28, 0.42, 0);
+    awardRoot.name = "Achievement display";
+    const displayedAwards = new Map();
+    const awardShelfHeights = [];
+    function makeAward(achievement, tier) {
+      const award = new THREE.Group();
+      award.name = achievement.name;
+      const tones = [0xcd8c5c, 0xb9cedd, 0xf2bc59];
+      const metal = dmat(tones[tier], 0.29, { metalness: 0.58 });
+      const dark = dmat(0x302a27, 0.70);
+      const enamel = dmat({ skis: 0x265679, boards: 0x326c67, earn: 0x593d6b, rescues: 0x9b3637 }[achievement.group], 0.39);
+      const ivory = dmat(0xf6e6c6, 0.42);
+
+      prop(new THREE.BoxGeometry(0.27, 0.023, 0.19), dark, 0, 0.0115, 0, award);
+      prop(new THREE.BoxGeometry(0.255, 0.057, 0.168), dark, 0, 0.051, 0, award);
+      prop(new THREE.BoxGeometry(0.26, 0.009, 0.173), metal, 0, 0.081, 0, award);
+      const plate = canvasTex(512, 132, function (g, w, h) {
+        g.fillStyle = "#342c26";
+        g.fillRect(0, 0, w, h);
+        g.strokeStyle = "#d8ae6d";
+        g.lineWidth = 5;
+        g.strokeRect(7, 7, w - 14, h - 14);
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillStyle = "#fff1d2";
+        g.font = "700 43px Segoe UI, sans-serif";
+        g.fillText(achievement.name, w / 2, h * 0.37, w - 37);
+        g.fillStyle = "#d4c2a9";
+        g.font = "32px Segoe UI, sans-serif";
+        g.fillText(achievement.text, w / 2, h * 0.72, w - 37);
+      });
+      prop(new THREE.PlaneGeometry(0.244, 0.054), new THREE.MeshBasicMaterial({ map: plate }), 0, 0.051, 0.085, award).castShadow = false;
+
+      const figure = new THREE.Group();
+      figure.position.y = 0.0855;
+      figure.scale.setScalar(1 + tier * 0.09);
+      award.add(figure);
+      if (achievement.group === "skis") {
+        for (const sign of [-1, 1]) {
+          const ski = new THREE.Group();
+          ski.position.z = sign * 0.014;
+          ski.rotation.z = sign * 0.31;
+          prop(new THREE.CapsuleGeometry(0.019, 0.20, 5, 10), metal, 0, 0.125, 0, ski);
+          prop(new THREE.BoxGeometry(0.015, 0.119, 0.008), enamel, 0, 0.153, 0.018, ski);
+          prop(new THREE.BoxGeometry(0.035, 0.022, 0.027), dark, 0, 0.091, 0.013, ski);
+          figure.add(ski);
+        }
+      } else if (achievement.group === "boards") {
+        const board = new THREE.Group();
+        board.rotation.z = -0.16;
+        prop(new THREE.CapsuleGeometry(0.043, 0.15, 6, 12), metal, 0, 0.124, 0, board).scale.z = 0.25;
+        prop(new THREE.CapsuleGeometry(0.036, 0.148, 6, 12), enamel, 0, 0.124, 0.009, board).scale.z = 0.17;
+        for (const y of [0.087, 0.158]) {
+          const binding = prop(new THREE.BoxGeometry(0.064, 0.018, 0.015), ivory, 0, y, 0.017, board);
+          binding.rotation.z = 0.24;
+        }
+        figure.add(board);
+      } else if (achievement.group === "earn") {
+        prop(new THREE.CylinderGeometry(0.045, 0.063, 0.055, 20), metal, 0, 0.028, 0, figure);
+        const coin = prop(new THREE.CylinderGeometry(0.087, 0.087, 0.028, 36), metal, 0, 0.13, 0, figure);
+        coin.rotation.x = Math.PI / 2;
+        const inset = prop(new THREE.CylinderGeometry(0.071, 0.071, 0.006, 32), enamel, 0, 0.13, 0.015, figure);
+        inset.rotation.x = Math.PI / 2;
+        const star = new THREE.Shape();
+        for (let i = 0; i < 10; i++) {
+          const angle = Math.PI / 2 + i * Math.PI / 5;
+          const radius = i % 2 ? 0.025 : 0.053;
+          star[i ? "lineTo" : "moveTo"](Math.cos(angle) * radius, Math.sin(angle) * radius);
+        }
+        star.closePath();
+        prop(new THREE.ExtrudeGeometry(star, { depth: 0.007, bevelEnabled: false }), metal, 0, 0.13, 0.019, figure);
+      } else {
+        const shield = new THREE.Shape();
+        shield.moveTo(-0.085, 0.227);
+        shield.lineTo(0.085, 0.227);
+        shield.lineTo(0.074, 0.10);
+        shield.quadraticCurveTo(0.064, 0.048, 0, 0.01);
+        shield.quadraticCurveTo(-0.064, 0.048, -0.074, 0.10);
+        shield.closePath();
+        prop(new THREE.ExtrudeGeometry(shield, { depth: 0.025, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 2 }), metal, 0, 0, -0.012, figure);
+        const face = prop(new THREE.ShapeGeometry(shield, 10), enamel, 0, 0.015, 0.021, figure);
+        face.scale.set(0.86, 0.87, 1);
+        prop(new THREE.BoxGeometry(0.103, 0.028, 0.009), ivory, 0, 0.128, 0.027, figure);
+        prop(new THREE.BoxGeometry(0.028, 0.103, 0.009), ivory, 0, 0.128, 0.027, figure);
       }
+      return award;
     }
-    for (let i = 0; i < 3; i++) {
-      awardSki.push(makeCup(false));
-      awardBoard.push(makeCup(true));
-    }
-    layAwardCups();
-    awardRoot.position.set(8.55, 1.35, 3.15);
 
     // Табло стоек: реальные числа присылает механика (SYNC.md:
     // «Уточнение стойки лыж» — opts.rackStock, «Сноуборды» — opts.boardRackStock).
@@ -645,8 +704,8 @@
     let standardGuest = null;
     let clubGuest = null;
     const returner = new THREE.Group();
-    returner.position.set(1.15, 0, 0.95);
-    returner.rotation.y = 0.15;
+    returner.position.set(-2.28, 0, 0.66);
+    returner.rotation.y = -0.05;
     returner.userData.kind = "returner";
     returner.visible = false;
     const returnLabel = headCard();
@@ -757,6 +816,9 @@
     // показывает технику игрока по opts.garageBays. Активная машина
     // (machineLevel) вне поездки паркуется на своём месте и клоном не дублируется.
     const GARAGE_X = -12.2, GARAGE_Z = -3.0, BAY_STEP = 3.0;
+    const GARAGE_RAMP_LENGTH = 2.6;
+    let garageFloor = null;
+    let garageRamp = null;
     const garageRoot = new THREE.Group();
     const garageShell = new THREE.Group();
     garageRoot.add(garageShell);
@@ -825,7 +887,7 @@
         garageShell.add(mesh);
         return mesh;
       }
-      part(new THREE.BoxGeometry(D + 1.4, 0.16, W + 1.6), concrete, x0, 0.08, z0);
+      garageFloor = part(new THREE.BoxGeometry(D + 1.4, 0.16, W + 1.6), concrete, x0, 0.08, z0);
       part(new THREE.BoxGeometry(0.25, H, W), metal, x0 - D / 2, H / 2, z0);
       part(new THREE.BoxGeometry(D, H, 0.25), metal, x0, H / 2, z0 - W / 2);
       part(new THREE.BoxGeometry(D, H, 0.25), metal, x0, H / 2, z0 + W / 2);
@@ -864,20 +926,19 @@
     const stripsRoot = new THREE.Group();
     scene.add(stripsRoot);
     const stripPool = [];
-    const stripGeo = new THREE.PlaneGeometry(1, 1);
-    stripGeo.rotateX(-Math.PI / 2);
-    const stripMat = new THREE.MeshBasicMaterial({
-      color: 0xf4fbff,
+    const stripMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f6fc,
+      roughness: 0.94,
       transparent: false,
       opacity: 1,
       depthTest: true,
       depthWrite: true,
-      fog: false,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    shadeAlpineSurface(stripMat, "snow");
     for (let lv = 0; lv < 5; lv++) {
       (function (level) {
         if (!THREE.GLTFLoader) return; // loader не подключён — только фолбэк
@@ -1216,14 +1277,21 @@
       }
     }
 
-    // Кубки на полках: counts из opts.awards { ski, board }. Достижений в
-    // каждой группе по 3 — больше трёх не показываем.
-    function syncAwards(a) {
-      const ski = a && typeof a.ski === "number" ? Math.max(0, Math.min(3, Math.round(a.ski))) : 0;
-      const board = a && typeof a.board === "number" ? Math.max(0, Math.min(3, Math.round(a.board))) : 0;
-      for (let i = 0; i < 3; i++) {
-        awardSki[i].visible = i < ski;
-        awardBoard[i].visible = i < board;
+    function syncAwards(achievements) {
+      if (!awardRoot.parent || !Array.isArray(achievements)) return;
+      const columns = { skis: -0.57, earn: -0.21, boards: 0.21, rescues: 0.57 };
+      for (const [id, award] of displayedAwards) {
+        award.visible = achievements.some(function (a) { return a.id === id; });
+      }
+      for (const achievement of achievements) {
+        const tier = Number(achievement.id.slice(-1)) - 1;
+        const y = awardShelfHeights[tier];
+        const x = columns[achievement.group];
+        if (displayedAwards.has(achievement.id) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const award = makeAward(achievement, tier);
+        award.position.set(x, y, 0);
+        awardRoot.add(award);
+        displayedAwards.set(achievement.id, award);
       }
     }
 
@@ -1249,6 +1317,45 @@
       for (let i = 1; i < hits.length; i++) if (hits[i].point.y < y) y = hits[i].point.y;
       return y;
     }
+    const garageFloorBounds = new THREE.Box3();
+    function updateGarageRamp() {
+      garageFloorBounds.setFromObject(garageFloor);
+      const { min, max } = garageFloorBounds;
+      if (garageRamp) garageRamp.geometry.dispose();
+      const geometry = new THREE.PlaneGeometry(GARAGE_RAMP_LENGTH, max.z - min.z, 8, 12);
+      geometry.rotateX(-Math.PI / 2);
+      geometry.translate(max.x + GARAGE_RAMP_LENGTH / 2, 0, (min.z + max.z) / 2);
+      const positions = geometry.getAttribute("position");
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i), z = positions.getZ(i);
+        const snow = onTerrain(x, z, 0);
+        positions.setY(i, garageSurfaceHeight(garageFloorBounds, x, Math.max(min.z, Math.min(max.z, z)), snow, GARAGE_RAMP_LENGTH));
+      }
+      geometry.computeVertexNormals();
+      if (!garageRamp) {
+        garageRamp = new THREE.Mesh(geometry, garageFloor.material);
+        garageRamp.name = "Garage entrance ramp";
+        garageRamp.receiveShadow = true;
+        scene.add(garageRamp);
+      } else {
+        garageRamp.geometry = geometry;
+        garageRamp.material = garageFloor.material;
+      }
+    }
+    function machineSupport(pose) {
+      const { x, z, yaw } = pose;
+      let y = onTerrain(x, z, pose.y ?? 0);
+      if (garageFloorBounds.isEmpty() || x < garageFloorBounds.min.x - 1.2 ||
+          x > garageFloorBounds.max.x + GARAGE_RAMP_LENGTH + 1.2 ||
+          z < garageFloorBounds.min.z - 1.2 || z > garageFloorBounds.max.z + 1.2) return { y, pitch: 0 };
+      const fx = -Math.sin(yaw || 0), fz = -Math.cos(yaw || 0);
+      const surface = (px, pz) => garageSurfaceHeight(garageFloorBounds, px, pz, onTerrain(px, pz, 0), GARAGE_RAMP_LENGTH);
+      const front = surface(x + fx * 1.2, z + fz * 1.2);
+      const rear = surface(x - fx, z - fz);
+      y = Math.max(garageSurfaceHeight(garageFloorBounds, x, z, y, GARAGE_RAMP_LENGTH), (front + 1.2 * rear) / 2.2);
+      return { y, pitch: Math.atan2(front - rear, 2.2) };
+    }
+    updateGarageRamp();
     const shaibaDisks = [];
     const shaibaWheels = [];
     let shaibaLineModel = null;
@@ -1494,6 +1601,7 @@
       terrainModel = model;
       scene.add(model);
       model.updateMatrixWorld(true);
+      updateGarageRamp();
       fallbackPeaks.visible = false;
       updateAlpineDistance();
       buildRearValley();
@@ -1574,8 +1682,6 @@
       placeResortProp("kenney-sled", [[12.8, 4.25, 0.6]]);
       placeResortProp("kenney-snow-pile", [[11.9, 4.8, 1, 1.3], [14.5, 4.25, -0.4, 1.65], [-17.2, 5.9, 0.5, 1.5]]);
       placeResortProp("kenney-rocks-large", [[21.1, 8.7, 0.7, 0.94], [-28.2, 10.7, 2.1, 0.88]]);
-      placeResortProp("kenney-tree-snow-a", [[15.7, 6.4, 0.5, 1.7], [-23.8, 9.1, 2.2, 1.6], [36.4, 20.6, 1.2, 1.55]]);
-      placeResortProp("kenney-tree-snow-b", [[19.2, 7.7, 2, 1.9], [28.2, 12.1, 1.2, 1.58], [-26.2, 9.5, 0.9, 1.66]]);
       placeResortProp("quaternius-birch-snow", [[17.1, 9.5, -0.55, 0.92], [-29.5, 13.5, 0.8, 0.84]]);
       placeResortProp("quaternius-bush-snow", [[14.8, 6.5, 0.1, 0.74], [20.4, 9.9, 1.8, 0.83], [-24.9, 8.4, 0.7, 0.86]]);
       placeResortProp("quaternius-wood-log", [[-25.7, 4.1, Math.PI / 2, 0.82], [22.2, 10.5, -0.55, 0.78]]);
@@ -1673,6 +1779,11 @@
 
     function forestGroves() {
       const random = alpineRandom(187);
+      const basePines = [
+        [15.7, 6.4, 0.5, 0.72, 0], [19.2, 7.7, 2, 0.82, 1],
+        [-23.8, 9.1, 2.2, 0.75, 2], [-26.2, 9.5, 0.9, 0.68, 0],
+        [36.4, 20.6, 1.2, 0.74, 2], [28.2, 12.1, 1.2, 0.70, 1],
+      ];
       const locations = [
         [-31, -15, 6, 8, 6], [30, -20, 6, 9, 7],
         [-36, -36, 8, 9, 9], [34, -42, 8, 10, 9],
@@ -1685,7 +1796,7 @@
         [-31, 8, 8, 4, 9], [-47, 20, 11, 12, 12], [-66, 41, 12, 14, 11],
         [19, 9, 6, 5, 8], [35, 11, 10, 7, 11], [58, 24, 13, 11, 12],
       ];
-      return locations.map(function ([gx, gz, dx, dz, count]) {
+      const groves = locations.map(function ([gx, gz, dx, dz, count]) {
         const spots = [];
         for (let attempt = 0; attempt < count * 6 && spots.length < count; attempt++) {
           const x = gx + (random() * 2 - 1) * dx;
@@ -1694,6 +1805,7 @@
           if (rear ? Math.abs(x - valleyRoadCenter(z)) < 4.5 : Math.abs(x) < (z >= 4 ? 15 : 26.6)) continue;
           if (x > -28 && x < -16 && z > 1 && z < 10) continue;
           if (rear && Math.abs(x - 17) < 4 && Math.abs(z - 26) < 4) continue;
+          if (z >= 4 && basePines.some(function ([px, pz]) { return Math.hypot(px - x, pz - z) < 2.7; })) continue;
           if (spots.some(function (s) { return Math.hypot(s.x - x, s.z - z) < 2.8; })) continue;
           const size = 0.62 + random() * 0.45;
           const ground = rear ? valleyHeight(x, z) : onTerrain(x, z, snowY(x, z));
@@ -1704,6 +1816,11 @@
         }
         return spots;
       });
+      groves.push(basePines.map(function ([x, z, yaw, size, kind]) {
+        const ground = z > 10 ? valleyHeight(x, z) : onTerrain(x, z, snowY(x, z));
+        return { x, y: ground - 0.07, z, yaw, size, height: size, kind, color: new THREE.Color(0xe4ebe7) };
+      }));
+      return groves;
     }
 
     function makeAlpineRock(seed) {
@@ -1920,20 +2037,19 @@
       const size = box.getSize(new THREE.Vector3());
       cap.position.set(0, -Math.max(0.35, size.y * 0.42), Math.max(0.04, size.z * 0.08));
     }
-    function parkAwardCups(model) {
-      let shelf = null;
-      model.traverse(function (o) {
-        if (shelf) return;
-        if (/award|cabinet|trophy/i.test(o.name || "")) shelf = o;
+    function mountAwards(model) {
+      const cabinet = model.getObjectByName("rest_award_cabinet_root");
+      if (!cabinet) return;
+      cabinet.traverse(function (part) {
+        if (!part.isMesh || !part.name.startsWith("rest_award_cabinet_shelf")) return;
+        part.geometry.computeBoundingBox();
+        awardShelfHeights.push(part.position.y + part.geometry.boundingBox.max.y);
       });
-      const host = shelf || model;
-      host.add(awardRoot);
-      host.updateWorldMatrix(true, false);
-      // Узел полки в модели повёрнут, и кубки наследуют крен. Ставим их ровно по миру.
-      const upright = host.getWorldQuaternion(new THREE.Quaternion());
-      awardRoot.quaternion.copy(upright).invert();
-      awardRoot.position.set(shelf ? 0 : 1.35, shelf ? 0.9 : 1.35, shelf ? 0 : 0.65);
-      layAwardCups();
+      awardShelfHeights.sort(function (a, b) { return b - a; });
+      awardShelfHeights.splice(0, 2); // Верхняя ячейка занята вывеской, следующая полка служит ей дном.
+      awardRoot.position.z = -0.075;
+      awardRoot.rotation.y = Math.PI;
+      cabinet.add(awardRoot);
     }
     loadResort("lift_shaiba_line.glb", function (model) {
       if (!model) return;
@@ -2909,8 +3025,6 @@
       framed(canvasTex(256, 256, paintFlake), 0.4, 0.4, -3.9, 2.14, 0.78, Math.PI / 2, 0xe6c392);
       framed(canvasTex(256, 256, paintPine), 0.4, 0.4, -3.9, 1.64, 0.78, Math.PI / 2, 0xe6c392);
 
-      // Кубки не трогаем: их место (awardRoot) задаёт код наград выше.
-
       // Мелочь на полках шлемов (x −3.55; верх полок y 0.93 / 1.53 / 2.13).
       const SX = -3.5;
       shelfBeanie(SX, 0.93, 3.17, 0x2f6f6a, 0xf1dfc0);
@@ -3024,6 +3138,7 @@
       prop(new THREE.BoxGeometry(4.54, 0.044, 0.055), counterRail, 0, 0.968, -1.627, model);
       scene.add(model);
       fallbackShop.visible = false;
+      fallbackPorch.visible = !model.getObjectByName("porch_deck");
       mountHallDoors(model);
       // Двери зала — крашеные, цветом отделены от стен (узлы и имена прежние).
       const doorPaint = new THREE.MeshStandardMaterial({ color: 0x3d756c, roughness: 0.72, metalness: 0, envMapIntensity: INDOOR_ENV });
@@ -3095,6 +3210,8 @@
       scene.add(model);
       hangTerminalCaption(model);
       garageShell.visible = false;
+      garageFloor = model.getObjectByName("garage_floor") || garageFloor;
+      updateGarageRamp();
     });
     let skiRackModel = null;
     let boardRackModel = null;
@@ -3144,25 +3261,19 @@
         new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
       );
     }
-    // Улица читает табличку на витрине, кассир управляет тем же знаком со стойки.
+    // Две читаемые стороны одного знака на стекле у входа.
     const streetFace = labelPlane("Закрыто", 0.62, 0.26, "#8a2e2e", "#fff6ea");
     streetFace.position.set(2.15, 1.55, -0.055);
     streetFace.rotation.y = Math.PI;
     const insideFace = streetFace.clone();
-    insideFace.position.set(1.59, 1.43, 2.19);
+    insideFace.position.set(streetFace.position.x, streetFace.position.y, 0.055);
     insideFace.rotation.set(0, 0, 0);
     const closedSignMaterial = streetFace.material;
     const openFace = labelPlane("Открыто", 0.62, 0.26, "#2f6a3a", "#fff6ea");
     const openSignMaterial = openFace.material;
     openFace.geometry.dispose();
     streetFace.userData.kind = insideFace.userData.kind = "closedSign";
-    const signStand = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.31, 0.075), dmat(0x563928, 0.72));
-    signStand.position.set(1.59, 1.39, 2.142);
-    signStand.userData.kind = "closedSign";
-    const signFoot = new THREE.Mesh(new THREE.BoxGeometry(0.69, 0.03, 0.14), dmat(0x483126, 0.77));
-    signFoot.position.set(1.59, 1.229, 2.14);
-    signFoot.userData.kind = "closedSign";
-    scene.add(streetFace, insideFace, signStand, signFoot);
+    scene.add(streetFace, insideFace);
     // Текстуры из assets/ui (банкнота-«звезда», скипасс) — грузятся асинхронно.
     const uiTexLoader = new THREE.TextureLoader();
     function loadUiTex(url) {
@@ -3385,6 +3496,9 @@
     });
     loadResort("snowboard_rack.glb", function (model) {
       if (!model) return;
+      const rail = model.getObjectByName("board_rack_bar");
+      // Перекладина проходит между креплениями и перед плоскостью сноуборда.
+      if (rail) rail.position.set(0, 0.88, 0.15);
       model.position.set(2.55, 0, 4.55);
       model.rotation.y = -Math.PI / 2;
       scene.add(model);
@@ -3501,7 +3615,7 @@
         if (/^rest_bed/.test(n)) o.userData.kind = "bed";
       });
       scene.add(model);
-      parkAwardCups(model);
+      mountAwards(model);
       dressRestRoom();
       fallbackComputer.visible = false;
     });
@@ -3553,8 +3667,17 @@
     const chaseSolids = [
       new THREE.Box3(new THREE.Vector3(-4.46, 0, -0.46), new THREE.Vector3(4.46, 3.58, 6.46)),
       new THREE.Box3(new THREE.Vector3(4.28, 0, -0.06), new THREE.Vector3(10.2, 3.52, 4.99)),
-      new THREE.Box3(new THREE.Vector3(GARAGE_X - 4.45, 0, GARAGE_Z - 3.25),
-        new THREE.Vector3(GARAGE_X + 4.45, 4.58, GARAGE_Z + 3.25)),
+      // Стены и крыша garage.glb, с отдельным свободным проёмом под перемычкой.
+      ...[
+        [-4.18, 0, -2.94, -3.84, 4.22, 2.94],
+        [-4.12, 0, -2.95, 4.13, 4.22, -2.63],
+        [-4.12, 0, 2.63, 4.13, 4.22, 2.95],
+        [3.77, 3.35, -2.84, 4.23, 4.24, 2.84],
+        [-4.42, 4.15, -3.25, 4.42, 4.61, 3.25],
+      ].map(function ([x0, y0, z0, x1, y1, z1]) {
+        return new THREE.Box3(new THREE.Vector3(GARAGE_X + x0, y0, GARAGE_Z + z0),
+          new THREE.Vector3(GARAGE_X + x1, y1, GARAGE_Z + z1));
+      }),
     ];
     function inBox(x, z, b) {
       return x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1;
@@ -3585,6 +3708,7 @@
       // Поездка на ратраке: opts.drive задаёт позу машины, камера — от
       // третьего лица и следит за ней (SYNC.md).
       const drive = (opts.drive && typeof opts.drive.x === "number" && typeof opts.drive.z === "number") ? opts.drive : null;
+      const driveSupport = drive ? machineSupport(drive) : null;
       if (opts.sleepView) {
         chaseInit = false;
         camera.position.set(opts.sleepView.x, opts.sleepView.y, opts.sleepView.z);
@@ -3593,17 +3717,19 @@
         // yaw = 0 — нос на -Z, нос смотрит на (-sin yaw, 0, -cos yaw)
         // (та же конвенция, что у FPS-камеры).
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
-        const gy = typeof drive.y === "number" ? drive.y : 0;
+        const gy = driveSupport.y;
         const orbit = yaw + (typeof drive.orbit === "number" ? drive.orbit : 0);
         const camPitch = typeof drive.camPitch === "number" ? drive.camPitch : 0;
         chasePivot.set(drive.x, gy + 1.65, drive.z);
-        look.set(drive.x + Math.sin(orbit) * 11, gy + 5.6, drive.z + Math.cos(orbit) * 11);
+        const chaseLength = drive.inGarage ? 3.2 : 11;
+        const chaseHeight = drive.inGarage ? 2.45 : 5.6;
+        look.set(drive.x + Math.sin(orbit) * chaseLength, gy + chaseHeight, drive.z + Math.cos(orbit) * chaseLength);
         keepChaseClear(look);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
         else chasePos.lerp(look, 1 - Math.exp(-dt * 7));
         keepChaseClear(chasePos);
         camera.position.copy(chasePos);
-        const aim = 11;
+        const aim = chaseLength;
         camera.lookAt(
           drive.x - Math.sin(orbit) * aim * 0.15,
           gy + 1.61 + Math.sin(camPitch) * aim,
@@ -3686,11 +3812,11 @@
         }
         returnWalk.t = Math.min(1, returnWalk.t + dt / 1.25);
         const t = returnWalk.t;
-        const eased = t * t * (3 - 2 * t);
-        // Стойка занимает z 1.28–2.32. Гость с возвратом остаётся перед ней,
-        // справа от очереди, и не заходит в столешницу.
-        returner.position.set(0.83 + 1.53 * eased, 0, 0.18 + 0.48 * eased);
-        returner.rotation.y = 0.9 - 0.85 * eased;
+        const across = clamp01((t - 0.36) / 0.64);
+        const eased = across * across * (3 - 2 * across);
+        // Сначала пройти в дверной проём, затем повернуть к левому краю стойки.
+        returner.position.set(-0.38 - 1.90 * eased, 0, -0.43 + 1.09 * clamp01(t / 0.58));
+        returner.rotation.y = -0.9 + 0.85 * eased;
         if (animateReturner) animateReturner(t);
         const gear = returnKit(item);
         if (returnWalk.gear !== gear) {
@@ -3709,7 +3835,9 @@
       tillPay.visible = (opts.till | 0) > 0;
       if (loosePass) loosePass.visible = !(opts.hands && opts.hands.kind === "pass");
       const held = opts.hands;
-      const heldKey = held ? held.kind + ":" + (held.id || "") + ":" + (held.color || 0) : "";
+      const board = held && (held.cat === "board" || /^board/.test(held.id || ""));
+      const skiModelReady = held && held.kind !== "pass" && !board && !!skiTpl;
+      const heldKey = held ? [held.kind, held.id, held.color, skiModelReady].join(":") : "";
       if (!held || opts.drive) {
         carry.visible = false;
         carryKind = "";
@@ -3723,8 +3851,7 @@
             card.rotation.x = -0.55;
             carry.add(card);
           } else {
-            const color = held.color || 0xf2b134;
-            const board = held.cat === "board" || /^board/.test(held.id || "");
+            const color = held.color ?? 0xf2b134;
             if (board) {
               const deck = boardTpl ? boardTpl.clone(true) : makeSki(held.id || "board1", color);
               deck.scale.setScalar(0.62);
@@ -3732,7 +3859,11 @@
               carry.add(deck);
             } else {
               for (let s = -1; s <= 1; s += 2) {
-                const ski = makeSki(held.id || "ski1", color);
+                const ski = skiModelReady ? skiTpl.clone(true) : makeSki(held.id || "ski1", color);
+                if (skiModelReady) {
+                  ski.rotation.x = Math.PI / 2;
+                  tintNamedMaterials(ski, { M_Ski_Red: color });
+                }
                 ski.scale.setScalar(0.46);
                 ski.position.x = s * 0.045;
                 ski.rotation.z = s * 0.06;
@@ -3793,21 +3924,23 @@
       // на своём месте в гараже (пока механика не шлёт garageBays — у магазина).
       if (drive) {
         const yaw = typeof drive.yaw === "number" ? drive.yaw : 0;
-        const gy = onTerrain(drive.x, drive.z, typeof drive.y === "number" ? drive.y : 0);
-        machineAnchor.position.set(drive.x, gy, drive.z);
-        machineAnchor.rotation.y = yaw - Math.PI / 2; // нос на (-sin yaw, 0, -cos yaw)
+        machineAnchor.position.set(drive.x, driveSupport.y, drive.z);
+        machineAnchor.rotation.set(0, yaw - Math.PI / 2, 0);
+        machineAnchor.rotateZ(-driveSupport.pitch);
         driver.visible = true;
       } else if (activeBay >= 0) {
-        machineAnchor.position.set(GARAGE_X, 0, baySlots[activeBay].position.z);
-        machineAnchor.rotation.y = Math.PI; // носом к фасаду гаража
+        const z = baySlots[activeBay].position.z;
+        machineAnchor.position.set(GARAGE_X, machineSupport({ x: GARAGE_X, z, yaw: -Math.PI / 2 }).y, z);
+        machineAnchor.rotation.set(0, Math.PI, 0); // носом к фасаду гаража
       } else if (opts.machineAt && typeof opts.machineAt.x === "number") {
         const yaw = typeof opts.machineAt.yaw === "number" ? opts.machineAt.yaw : 0;
-        const gy = onTerrain(opts.machineAt.x, opts.machineAt.z, typeof opts.machineAt.y === "number" ? opts.machineAt.y : 0);
-        machineAnchor.position.set(opts.machineAt.x, gy, opts.machineAt.z);
-        machineAnchor.rotation.y = yaw - Math.PI / 2;
+        const support = machineSupport(opts.machineAt);
+        machineAnchor.position.set(opts.machineAt.x, support.y, opts.machineAt.z);
+        machineAnchor.rotation.set(0, yaw - Math.PI / 2, 0);
+        machineAnchor.rotateZ(-support.pitch);
       } else {
         machineAnchor.position.set(-5.4, 0, -1.1);
-        machineAnchor.rotation.y = -Math.PI / 2;
+        machineAnchor.rotation.set(0, -Math.PI / 2, 0);
       }
       if (!drive) driver.visible = false;
       swingHallDoors(!!opts.doorsOpen);
@@ -4339,6 +4472,7 @@
         pos.setXYZ(i, lx, snowY(sx + lx, sz + lz) + 0.08, lz);
       }
       pos.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
       mesh.position.set(sx, 0, sz);
       mesh.rotation.set(0, 0, 0);
       mesh.scale.set(1, 1, 1);
@@ -4349,6 +4483,7 @@
         const mesh = new THREE.Mesh(new THREE.BufferGeometry(), stripMat);
         mesh.frustumCulled = false;
         mesh.renderOrder = 4;
+        mesh.receiveShadow = true;
         stripsRoot.add(mesh);
         stripPool.push(mesh);
       }
@@ -4364,58 +4499,64 @@
     }
     let guideMesh = null;
     let guideKey = "";
-    function syncGuide(g) {
-      if (!g || typeof g.x0 !== "number") {
+    function syncGuide(lanes) {
+      if (!lanes || !lanes.length) {
         if (guideMesh) guideMesh.visible = false;
         return;
       }
-      const key = g.x0 + "," + g.x1 + "," + g.z0 + "," + g.z1;
+      const key = JSON.stringify(lanes);
       if (key !== guideKey) {
         guideKey = key;
-        if (guideMesh) {
-          scene.remove(guideMesh);
-          guideMesh.geometry.dispose();
-        }
-        const cx = (g.x0 + g.x1) / 2;
-        let zDown = g.z0;
-        for (let z = g.z0; z <= g.z1; z += 0.4) {
-          if (snowY(cx, z) >= 0.45) zDown = z;
-        }
-        // Пунктир: отдельные штрихи вдоль полосы (дизайн-документ от
-        // 2026-11-29). Вершины сразу в мировых координатах, штрих выше
-        // серого покрова (+0.05) и белых полос (+0.08) — без мерцания.
-        const DASH = 2.2, GAP = 1.6, COLS = 4, ROWS = 3, LIFT = 0.10;
         const verts = [], idx = [];
+        const dashLength = 2.2, gap = 1.6, cols = 4;
         function addDash(x0, x1, z0, z1) {
+          if (z1 - z0 < 0.025) return;
+          const rows = Math.ceil((z1 - z0) / 0.7);
           const base = verts.length / 3;
-          for (let j = 0; j <= ROWS; j++) {
-            const z = z0 + (z1 - z0) * (j / ROWS);
-            for (let i = 0; i <= COLS; i++) {
-              const x = x0 + (x1 - x0) * (i / COLS);
-              verts.push(x, snowY(x, z) + LIFT, z);
+          for (let j = 0; j <= rows; j++) {
+            const z = z0 + (z1 - z0) * (j / rows);
+            for (let i = 0; i <= cols; i++) {
+              const x = x0 + (x1 - x0) * (i / cols);
+              verts.push(x, snowY(x, z) + 0.075, z);
             }
           }
-          for (let j = 0; j < ROWS; j++) {
-            for (let i = 0; i < COLS; i++) {
-              const a = base + j * (COLS + 1) + i, b = a + 1;
-              const c = a + COLS + 1, d = c + 1;
+          for (let j = 0; j < rows; j++) {
+            for (let i = 0; i < cols; i++) {
+              const a = base + j * (cols + 1) + i, b = a + 1;
+              const c = a + cols + 1, d = c + 1;
               idx.push(a, c, b, b, c, d);
             }
           }
         }
-        for (let z = g.z0; z + DASH <= zDown + 0.001; z += DASH + GAP) {
-          addDash(g.x0, g.x1, z, Math.min(z + DASH, zDown));
+        for (const lane of lanes) {
+          const inset = lanes.length > 1 ? 0.8 : 0;
+          for (let z = lane.z0; z < lane.z1; z += dashLength + gap) {
+            const end = Math.min(z + dashLength, lane.z1);
+            let cursor = z;
+            for (const [from, to] of lane.cleared) {
+              if (to <= cursor) continue;
+              if (from >= end) break;
+              addDash(lane.x0 + inset, lane.x1 - inset, cursor, from);
+              cursor = Math.max(cursor, to);
+              if (cursor >= end) break;
+            }
+            addDash(lane.x0 + inset, lane.x1 - inset, cursor, end);
+          }
         }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
         geo.setIndex(idx);
-        geo.computeVertexNormals();
-        guideMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-          color: 0xf2c14e, transparent: true, opacity: 0.82,
-          depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-        }));
-        guideMesh.renderOrder = 2;
-        scene.add(guideMesh);
+        if (!guideMesh) {
+          guideMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+            color: 0xf2c14e, transparent: true, opacity: 0.82,
+            depthTest: true, depthWrite: false, side: THREE.DoubleSide,
+          }));
+          guideMesh.renderOrder = 2;
+          scene.add(guideMesh);
+        } else {
+          guideMesh.geometry.dispose();
+          guideMesh.geometry = geo;
+        }
       }
       guideMesh.visible = true;
     }
@@ -4741,6 +4882,7 @@
       liftTowVisible: liftTowVisible,
       stockCounts: stockCounts,
       chaseDistance: chaseDistance,
+      garageSurfaceHeight: garageSurfaceHeight,
     };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };

@@ -35,6 +35,7 @@
     log: document.getElementById("log"),
     tablet: document.getElementById("tablet"),
     tabs: document.getElementById("tablet-tabs"),
+    tabletHint: document.getElementById("tablet-hint"),
     body: document.getElementById("tablet-body"),
     brief: document.getElementById("brief"),
     briefCategory: document.getElementById("brief-category"),
@@ -53,11 +54,15 @@
   let state = loadState(q.get("fresh") === "1");
   const EYE = 1.61;
   const WALK = 3.4;
+  const RUN = 5.4;
+  const BLADE_UP_SPEED_MULTIPLIER = 1.5;
   const PARK = { x: -5.4, z: -1.1, yaw: -0.62 };
+  const GARAGE_PARK = { x: -11.65, z: -3, yaw: -Math.PI / 2 };
   const TABLE = { x: -1.55, z: 2.35 };
   const SKI_RACK = { x: -2.55, z: 2.4 };
   const BOARD_RACK = { x: 2.55, z: 4.55 };
   const COMPUTER = { x: 5.75, z: 3.15 };
+  const SHOP_SIGN = { x: 2.15, z: 0 };
   const GEAR_BLURB = {
     ski1: "Короткие лыжи для первого утра на горке.",
     ski2: "Держат дугу на подготовленной трассе.",
@@ -70,6 +75,7 @@
   const LIFT_POS = { x: 18, z: -15 };
   // The hill stays wide. The yellow guide is only the snow to groom now.
   const SLOPE_RECT = { x0: -14, x1: 22, z0: -93, z1: -19 };
+  const DRIVE_TOP = SLOPE_RECT.z0 - 2; // Запас за разметкой для задней волокуши.
   const GUIDE = { x0: 14.4, x1: 17.4, z0: -93, z1: -19 };
   function spawnCam() {
     if (state && state.intro && !state.intro.done && !state.intro.groomed) {
@@ -105,6 +111,7 @@
   let promptsHidden = false;
   let tabletOpen = false;
   let tabletTab = "shop";
+  let recaptureFromTablet = false;
   let spot = null;
   let flash = 0;
   let hudSig = "";
@@ -259,7 +266,7 @@
       bladeDown = driving && saved.bladeDown === true;
     }
     if (Array.isArray(saved.groomed)) {
-      strips = saved.groomed.slice(-160).filter(function (s) {
+      strips = saved.groomed.filter(function (s) {
         return s && [s.x, s.z, s.w, s.l].every(Number.isFinite) && s.w > 0 && s.w <= 4 && s.l > 0 && s.l <= GUIDE.z1 - GUIDE.z0;
       });
     }
@@ -295,7 +302,7 @@
       if (e.type === "morning") {
         if (driving) dismount();
         resetPass();
-        Object.assign(drivePose, PARK);
+        if (!insideGarage(drivePose.x, drivePose.z)) Object.assign(drivePose, PARK);
       }
     });
     if (tabletOpen && events && events.length) paintTablet();
@@ -329,6 +336,7 @@
     return nearPoint(LIFT_POS, 6);
   }
   function walkable(x, z) {
+    if (hitsGarage(x, z, 0.22, 0.32)) return false;
     // Order table footprint, including a body radius so the hall table is solid.
     if (Math.abs(x - TABLE.x) < 1.05 && Math.abs(z - TABLE.z) < 0.85) return false;
     // Shop floor, behind the slope-facing wall.
@@ -376,9 +384,20 @@
     return Math.max(0, base - 0.35);
   }
   function inDrive(x, z) {
-    if (x >= SLOPE_RECT.x0 && x <= SLOPE_RECT.x1 && z >= SLOPE_RECT.z0 && z <= SLOPE_RECT.z1) return true;
+    if (hitsGarage(x, z, 0.65, 1.55)) return false;
+    if (x >= SLOPE_RECT.x0 && x <= SLOPE_RECT.x1 && z >= DRIVE_TOP && z <= SLOPE_RECT.z1) return true;
     if (Math.abs(x) <= 22 && z <= -0.5 && z >= SLOPE_RECT.z1) return true;
     return false;
+  }
+  function insideGarage(x, z) {
+    return x >= -16.08 && x <= -8.2 && Math.abs(z + 3) < 2.5;
+  }
+  function hitsGarage(x, z, radius, rearClearance) {
+    const side = Math.abs(z + 3);
+    // Терминал выступает за ворота, а свободное место для въезда — по центру.
+    if (x > -7.9 - radius && x < -7.25 + radius && Math.abs(z + 4.8) < 0.43 + radius) return true;
+    if (x < -16.32 - radius || x > -8.2 + radius || side > 2.93 + radius) return false;
+    return x < -16.08 + rearClearance || side >= 2.32 - radius;
   }
   // White strips and the percent start only once the lift slope has risen.
   // The flat yard, the shop apron and the road stay at ground 0 and do not count.
@@ -392,24 +411,29 @@
     }
     return zDown;
   })();
-  function onGroom(x, z) {
-    if (x < GUIDE.x0 || x > GUIDE.x1) return false;
-    if (z < GUIDE.z0 || z > GUIDE_FOOT) return false;
-    return true;
-  }
-  function nearLane(x, z) {
-    if (x < GUIDE.x0 - 1.1 || x > GUIDE.x1 + 1.1) return false;
-    if (z < GUIDE.z0 - 0.6 || z > GUIDE_FOOT + 1.2) return false;
-    return true;
+  const GROOM_LANES = Array.from({ length: R.WIDE_SLOPE_LANES }, function (_, i) {
+    const width = GUIDE.x1 - GUIDE.x0;
+    return { x0: GUIDE.x0 - width * i, x1: GUIDE.x1 - width * i, z0: GUIDE.z0, z1: GUIDE_FOOT };
+  });
+  function groomLanes() {
+    return GROOM_LANES.slice(0, R.slopeLaneCount(state));
   }
   function resetPass() {
     strips = [];
     bladeDown = false;
   }
-  function dismount() {
+  function dismount(parkInGarage = false) {
     if (!driving) return;
     driving = false;
     bladeDown = false;
+    if (parkInGarage && insideGarage(drivePose.x, drivePose.z)) {
+      Object.assign(drivePose, GARAGE_PARK);
+      cam.x = -10.6;
+      cam.z = -1.55;
+      cam.yaw = GARAGE_PARK.yaw;
+      cam.pitch = 0;
+      return;
+    }
     const side = drivePose.yaw + Math.PI / 2;
     const sx = Math.cos(side);
     const sz = -Math.sin(side);
@@ -428,72 +452,82 @@
     cam.yaw = drivePose.yaw;
     cam.pitch = 0;
   }
-  function coverFraction() {
-    if (!strips.length) return 0;
-    const cols = 8;
-    const rows = 48;
-    const dx = (GUIDE.x1 - GUIDE.x0) / cols;
-    const dz = (GUIDE.z1 - GUIDE.z0) / rows;
-    const cells = new Uint8Array(cols * rows);
-    const live = new Uint8Array(cols * rows);
-    let total = 0;
-    let n = 0;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const x = GUIDE.x0 + (c + 0.5) * dx;
-        const z = GUIDE.z0 + (r + 0.5) * dz;
-        if (!onGroom(x, z)) continue;
-        live[r * cols + c] = 1;
-        total += 1;
-      }
+  function clearedIntervals(lane, tracks) {
+    const x = (lane.x0 + lane.x1) / 2;
+    const intervals = [];
+    for (const track of tracks) {
+      if (Math.abs(x - track.x) > track.w / 2) continue;
+      const start = Math.max(lane.z0, track.z - track.l / 2);
+      const end = Math.min(lane.z1, track.z + track.l / 2);
+      if (end > start) intervals.push([start, end]);
     }
-    if (!total) return 0;
-    for (let s = 0; s < strips.length; s++) {
-      const strip = strips[s];
-      const c0 = Math.max(0, Math.floor((strip.x - strip.w / 2 - GUIDE.x0) / dx));
-      const c1 = Math.min(cols - 1, Math.floor((strip.x + strip.w / 2 - GUIDE.x0) / dx));
-      const r0 = Math.max(0, Math.floor((strip.z - strip.l / 2 - GUIDE.z0) / dz));
-      const r1 = Math.min(rows - 1, Math.floor((strip.z + strip.l / 2 - GUIDE.z0) / dz));
-      for (let r = r0; r <= r1; r++) {
-        for (let c = c0; c <= c1; c++) {
-          const i = r * cols + c;
-          if (!live[i] || cells[i]) continue;
-          cells[i] = 1;
-          n += 1;
-        }
-      }
+    intervals.sort(function (a, b) { return a[0] - b[0]; });
+    const merged = [];
+    for (const interval of intervals) {
+      const last = merged[merged.length - 1];
+      if (last && interval[0] <= last[1] + 0.001) last[1] = Math.max(last[1], interval[1]);
+      else merged.push(interval);
     }
-    return n / total;
+    return merged;
   }
-  function stampStrip(zFrom, zTo) {
-    if (!nearLane(drivePose.x, drivePose.z) && !nearLane(drivePose.x, zFrom)) return;
-    let a = Math.min(zFrom, zTo);
-    let b = Math.max(zFrom, zTo);
-    a = Math.max(a, GUIDE.z0);
-    b = Math.min(b, GUIDE_FOOT);
-    if (b - a < 0.001) return;
-    const piece = {
-      x: (GUIDE.x0 + GUIDE.x1) / 2,
-      z: (a + b) / 2,
-      w: GUIDE.x1 - GUIDE.x0,
-      l: b - a,
-    };
-    const last = strips[strips.length - 1];
-    if (last && Math.abs(last.x - piece.x) < 0.2) {
-      const lz0 = last.z - last.l / 2;
-      const lz1 = last.z + last.l / 2;
-      if (b >= lz0 - 0.6 && a <= lz1 + 0.6) {
-        const nz0 = Math.min(lz0, a);
-        const nz1 = Math.max(lz1, b);
-        last.z = (nz0 + nz1) / 2;
-        last.l = nz1 - nz0;
-        last.w = piece.w;
-        last.x = piece.x;
-        return;
-      }
+
+  function groomedTracks(lanes) {
+    const crewFraction = lanes.length > 1
+      ? state.groomCrew || 0
+      : state.groomersWorking ? R.groomPct(state) / 100 : 0;
+    if (!crewFraction) return strips;
+    const tracks = strips.slice();
+    const length = GUIDE_FOOT - GUIDE.z0;
+    lanes.forEach(function (lane, i) {
+      const cleared = length * Math.max(0, Math.min(1, crewFraction * lanes.length - i));
+      if (cleared > 0) tracks.push({
+        x: (lane.x0 + lane.x1) / 2, z: lane.z1 - cleared / 2, w: lane.x1 - lane.x0, l: cleared,
+      });
+    });
+    return tracks;
+  }
+
+  function coverFraction(lanes, tracks) {
+    let length = 0;
+    for (const lane of lanes) {
+      for (const [start, end] of clearedIntervals(lane, tracks)) length += end - start;
     }
-    strips.push(piece);
-    if (strips.length > 160) strips.splice(0, strips.length - 160);
+    return length / (lanes.length * (GUIDE_FOOT - GUIDE.z0));
+  }
+
+  function stampStrip(xFrom, zFrom, xTo, zTo) {
+    const lanes = groomLanes();
+    const dx = xTo - xFrom;
+    const dz = zTo - zFrom;
+    const tolerance = lanes.length === 1 ? 1.1 : 0;
+    for (const lane of lanes) {
+      const left = lane.x0 - tolerance;
+      const right = lane.x1 + tolerance;
+      if (dx === 0 && (xFrom < left || xFrom >= right)) continue;
+      const t0 = dx === 0 ? 0 : (left - xFrom) / dx;
+      const t1 = dx === 0 ? 1 : (right - xFrom) / dx;
+      const enter = Math.max(0, Math.min(t0, t1));
+      const exit = Math.min(1, Math.max(t0, t1));
+      if (exit <= enter) continue;
+      const zEnter = zFrom + enter * dz;
+      const zExit = zFrom + exit * dz;
+      let start = Math.max(lane.z0, Math.min(zEnter, zExit));
+      let end = Math.min(lane.z1, Math.max(zEnter, zExit));
+      if (end - start < 0.001) continue;
+
+      const x = (lane.x0 + lane.x1) / 2;
+      for (let i = strips.length - 1; i >= 0; i--) {
+        const track = strips[i];
+        if (Math.abs(track.x - x) >= 0.2) continue;
+        const from = track.z - track.l / 2;
+        const to = track.z + track.l / 2;
+        if (from > end + 0.001 || to < start - 0.001) continue;
+        start = Math.min(start, from);
+        end = Math.max(end, to);
+        strips.splice(i, 1);
+      }
+      strips.push({ x, z: (start + end) / 2, w: lane.x1 - lane.x0, l: end - start });
+    }
   }
 
   function act(name, arg) {
@@ -522,6 +556,7 @@
     else if (name === "lift") events = R.buyLift(state);
     else if (name === "carriers") events = R.buyCarrier(state);
     else if (name === "shop") events = R.buyShop(state);
+    else if (name === "slope-expansion") events = R.buySlopeExpansion(state);
     else if (name === "machine") events = R.buyMachine(state);
     else if (name === "tune") events = R.buyTune(state);
     else if (name === "hire") events = R.hire(state, arg);
@@ -530,9 +565,13 @@
     else if (name === "serve") events = R.serve(state);
     else if (name === "drive" || name === "sit") {
       const wasDriving = driving;
-      if (driving) dismount();
+      const parking = driving && insideGarage(drivePose.x, drivePose.z);
+      if (driving) dismount(true);
       else mountMachine();
-      if (driving !== wasDriving) say(driving ? "Сели за машину" : "Слезли с машины");
+      if (driving !== wasDriving) {
+        if (canLook() && !document.pointerLockElement) captureMouse();
+        say(driving ? "Сели за машину" : parking ? "Снегоход припаркован в гараже" : "Слезли с машины");
+      }
     } else if (name === "blade" || name === "gas") {
       if (!driving) mountMachine();
       if (driving) {
@@ -563,7 +602,7 @@
     if (name === "sit" || name === "drive" || name === "blade" || name === "gas" || name === "serve") return true;
     if (name === "open-shop") return step === "shop";
     if (name === "tune" || name === "machine" || name === "uncart") return true;
-    if (name === "pair" || name === "cart" || name === "starter-cart" || name === "order" || name === "place" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart" || name === "shop" || name === "prestige" || name === "lift" || name === "carriers") {
+    if (name === "pair" || name === "cart" || name === "starter-cart" || name === "order" || name === "place" || name === "unpack" || name === "hire" || name === "fire" || name === "autostart" || name === "shop" || name === "slope-expansion" || name === "prestige" || name === "lift" || name === "carriers") {
       return pastGroom;
     }
     if (name === "lift-start") return pastGroom;
@@ -810,7 +849,6 @@
   function atBoardRack(hit) { return gazeIs("boardRack", 3.4, hit) || nearPoint(BOARD_RACK, 2.4); }
   const PASS_BOX = { x: 0.95, z: 2.12 };
   function atPassBox() { return gazeIs("pass", 3.4) || nearPoint(PASS_BOX, 2.4); }
-  function atReturnSide() { return atCounter() && cam.x > 0.35; }
   function counterHint() {
     if (driving) return "";
     const hands = state.hands;
@@ -970,7 +1008,7 @@
     if (R.canCloseShift(state)) {
       return state.waitLastGuest && skiersOut()
         ? "Дождитесь, пока последний гость закончит кататься."
-        : "У таблички на кассе нажмите F, чтобы закрыть прокат.";
+        : "У таблички на стекле возле двери нажмите F, чтобы закрыть прокат.";
     }
     if (state.phase === "groom" && !R.slopeReady(state)) {
       if (driving && !bladeDown) return "Нажмите F, чтобы опустить ковш.";
@@ -981,7 +1019,7 @@
     }
     if (!state.liftRunning) return driving ? "Нажмите E, чтобы выйти из снегохода."
       : "У синей таблички СТАРТ нажмите F, чтобы запустить подъёмник.";
-    if (state.phase === "groom") return "Посмотрите на красную табличку у кассы и нажмите F, чтобы открыть прокат.";
+    if (state.phase === "groom") return "Посмотрите на табличку на стекле возле двери и нажмите F, чтобы открыть прокат.";
     return "";
   }
 
@@ -1144,13 +1182,14 @@
     const sheet = document.getElementById("letter");
     if (hold) hold.hidden = true;
     if (sheet) sheet.hidden = false;
-    if (document.exitPointerLock) document.exitPointerLock();
+    // Письмо закрывается с клавиатуры, поэтому захват мыши можно сохранить.
   }
-  function closeLetter() {
+  function closeLetter(restoreMouse = false) {
     letterOpen = false;
     if (state.intro) state.intro.letter = true;
     const sheet = document.getElementById("letter");
     if (sheet) sheet.hidden = true;
+    if (restoreMouse && canLook() && !document.pointerLockElement) captureMouse();
     briefSig = "";
     persist();
     paintBrief();
@@ -1171,9 +1210,9 @@
         : "Подойдите к левой стойке и нажмите F."];
     }
     if (state.returns && state.returns.length) {
-      return ["Заберите возврат", "Посмотрите на гостя с возвратом и нажмите F."];
+      return ["Заберите возврат", "Посмотрите на гостя у левой части стойки и нажмите F."];
     }
-    return ["Дождитесь возврата", "Гость принесёт снаряжение обратно к стойке выдачи."];
+    return ["Дождитесь возврата", "Гость принесёт снаряжение к левой части стойки."];
   }
 
   function servePrompt() {
@@ -1235,7 +1274,7 @@
       const left = box.items ? box.items.length : 1;
       return ["Загрузите стойку", "У " + rack + " стойки нажмите F, чтобы разгрузить коробку (" + left + ")."];
     }
-    if (step === "shop") return ["Откройте прокат", "Посмотрите на красную табличку у кассы и нажмите F."];
+    if (step === "shop") return ["Откройте прокат", "Посмотрите на табличку на стекле возле двери и нажмите F."];
     if (step === "serve") return servePrompt();
     if (step === "return") return returnPrompt();
     if (step === "desk") return ["Вернитесь к компьютеру", "В комнате отдыха нажмите F, глядя на компьютер."];
@@ -1307,7 +1346,7 @@
     }
     if (els.mark) els.mark.hidden = true;
     const step = introStep();
-    els.brief.hidden = tabletOpen && tabletTab === "shop" && (step === "buy" || step === "box");
+    els.brief.hidden = tabletOpen && tabletTab !== "garage" && (step === "buy" || step === "box");
     if (els.brief.hidden) return;
     els.brief.classList.add("coach");
     const [title, prompt] = nextPrompt(step);
@@ -1423,8 +1462,12 @@
     ].join("|");
     els.cash.textContent = stars(state.cash);
     paintDayClock();
+    const parkingHint = driving && insideGarage(drivePose.x, drivePose.z) && !promptsHidden && !settingsOpen;
     if (introOn()) {
-      if (els.computerPrompt) els.computerPrompt.hidden = true;
+      if (els.computerPrompt) {
+        els.computerPrompt.hidden = !parkingHint;
+        if (parkingHint) els.computerPrompt.textContent = "Нажмите E, чтобы припарковаться";
+      }
       if (els.doorPrompt) els.doorPrompt.hidden = true;
       if (els.liftPrompt) els.liftPrompt.hidden = true;
       paintBrief();
@@ -1458,9 +1501,9 @@
       } else if (!promptsHidden && canRefuse && atCounter()) {
         hint = "Нажмите E, чтобы отказать";
       }
-      const showUse = !promptsHidden && (openLook || !!hint);
+      const showUse = parkingHint || (!promptsHidden && (openLook || !!hint));
       els.computerPrompt.hidden = !showUse;
-      if (showUse) els.computerPrompt.textContent = openLook ? "Нажмите F, чтобы открыть" : hint;
+      if (showUse) els.computerPrompt.textContent = parkingHint ? "Нажмите E, чтобы припарковаться" : openLook ? "Нажмите F, чтобы открыть" : hint;
     }
     if (els.doorPrompt) {
       els.doorPrompt.hidden = promptsHidden || driving || doorsOpen || !atDoor();
@@ -1561,6 +1604,7 @@
     }).join("");
     const v = R.view(state);
     let html = "";
+    let orderTotal = 0;
     if (tabletTab === "garage") {
       html = '<div class="gear-grid">' + R.MACHINE.map(function (m, i) {
         const owned = v.machineLevel === i;
@@ -1602,15 +1646,6 @@
       html += row("Автозапуск подъёмника", v.liftAutostart ? "Подъёмник запускается каждое утро." : "Экономит поездку к нижней станции каждое утро.",
         v.liftAutostart ? "" : btn("autostart", "", "Подключить · " + stars(v.autostartCost), !v.liftRepaired || state.cash < v.autostartCost));
     } else if (tabletTab === "shop") {
-      const step = introOn() ? introStep() : "";
-      if (step === "buy") {
-        const starter = starterOrderItems();
-        html = '<div class="tablet-lesson">' + (starter.length
-          ? '<p>Добавьте в корзину недостающее учебное снаряжение.</p>' + btn("starter-cart", "", "Добавить стартовый комплект")
-          : '<p>Проверьте корзину и нажмите «Заказать».</p>') + '</div>';
-      } else if (step === "box") {
-        html = '<p class="tablet-lesson">Заказ на столе в зале. Закройте компьютер, чтобы забрать коробку.</p>';
-      }
       html += '<div class="gear-grid">' + v.gear.map(function (g) {
         const inCart = cart.filter(function (id) { return id === g.id; }).length;
         const full = (g.own + (g.boxed || 0) + inCart) >= g.cap;
@@ -1627,7 +1662,6 @@
       }).join("") + "</div>";
       const lines = {};
       cart.forEach(function (id) { lines[id] = (lines[id] || 0) + 1; });
-      let total = 0;
       const cartRows = Object.keys(lines).map(function (id) {
         const g = R.GEAR[id];
         const row = v.gear.filter(function (x) { return x.id === id; })[0];
@@ -1637,14 +1671,14 @@
           const owned = base + i;
           cost += R.pairCostAt(state, id, owned);
         }
-        total += cost;
+        orderTotal += cost;
         return '<div class="cart-line"><span>' + esc(g ? g.name : id) + ' × ' + lines[id] + '</span><span>' + stars(cost) +
           ' <button type="button" data-act="uncart" data-arg="' + esc(id) + '">убрать</button></span></div>';
       }).join("");
       html += '<section class="cart-box"><h3>Корзина</h3>' +
         (cartRows || "<p>Пока пусто. Лыжи и сноуборды кладутся сюда по одной паре.</p>") +
-        '<p class="cart-total">Итого ' + stars(total) + '</p>' +
-        btn("order", "", "Заказать", !cart.length || state.cash < total) +
+        '<p class="cart-total">Итого ' + stars(orderTotal) + '</p>' +
+        btn("order", "", "Заказать", !cart.length || state.cash < orderTotal) +
         "</section>";
       html += row("Пропуск на подъёмник", "билет " + stars(v.passPrice) + " · мест " + state.passes.length + "/" + v.seats, "");
       html += row(v.shop.name, "Окошко растёт вместе с курортом", v.shopCost ? btn("shop", "", "Расширить · " + stars(v.shopCost), state.cash < v.shopCost) : "");
@@ -1652,6 +1686,16 @@
       const lift = v.lift;
       const nextLift = v.nextLift;
       html = resortMapArt(lift.name);
+      const expanded = R.slopeLaneCount(state) > 1;
+      const scheduled = state.slopeExpansionDay > 0;
+      html += row(
+        "Расширение склона",
+        expanded ? "15 м · пять полос по 3 м. Раскатайте каждую утром."
+          : scheduled ? "15 м · пять полос откроются утром дня " + state.slopeExpansionDay + "."
+          : "С 3 до 15 м. Со следующего утра раскатка займёт пять проходов.",
+        scheduled ? "" : btn("slope-expansion", "", "Расширить · " + stars(R.SLOPE_EXPANSION_COST),
+          (introOn() && !introAllows("slope-expansion")) || state.cash < R.SLOPE_EXPANSION_COST)
+      );
       html += row(
         "Подъёмник на карте",
         "тип " + lift.name + " · скорость " + (lift.speed || 0).toFixed(1) + " м/с · мест " + v.seats,
@@ -1695,9 +1739,9 @@
       const earned = R.ACHIEVEMENTS.filter(function (a) { return !!state.ach[a.id]; });
       html = earned.length
         ? "<ul class=\"ach\">" + earned.map(function (a) {
-          return '<li class="on">★ ' + esc(a.text) + "</li>";
+          return '<li class="on">★ <b>' + esc(a.name) + '</b> · ' + esc(a.text) + "</li>";
         }).join("") + "</ul>"
-        : "<p>Пока пусто. Кубки появятся здесь, когда касса их засчитает.</p>";
+        : "<p>Пока пусто. За каждое достижение награда появится в шкафу комнаты отдыха.</p>";
     } else {
       const ready = R.canPrestige(state);
       const price = v.moveCost || 0;
@@ -1713,6 +1757,22 @@
         : "<p>Сеть курортов пройдена. Новой горы за эту цену нет.</p>";
     }
     els.body.innerHTML = html;
+    const step = introOn() && tabletTab !== "garage" ? introStep() : "";
+    els.tabletHint.hidden = step !== "buy" && step !== "box";
+    if (step === "buy") {
+      const missing = starterOrderItems();
+      const skis = missing.filter(function (id) { return id === "ski1"; }).length;
+      const boards = missing.length - skis;
+      const count = R.TUTORIAL_NEED;
+      els.tabletHint.innerHTML = '<p><b>Первый заказ</b> · Учебные лыжи ' + (count - skis) + '/' + count +
+        ' · Учебные сноуборды ' + (count - boards) + '/' + count + '</p>' +
+        (tabletTab !== "shop" ? '<button type="button" data-tab="shop">Перейти в магазин лыж</button>'
+          : missing.length ? btn("starter-cart", "", "Добавить недостающее в корзину")
+          : btn("order", "", "Заказать · " + stars(orderTotal), state.cash < orderTotal) +
+            (state.cash < orderTotal ? '<p>Не хватает ' + stars(orderTotal - state.cash) + '. Уберите лишние пары из корзины.</p>' : ''));
+    } else if (step === "box") {
+      els.tabletHint.innerHTML = '<p><b>Заказ на столе в зале.</b> Закройте компьютер и заберите коробку клавишей F.</p>';
+    } else els.tabletHint.innerHTML = "";
   }
 
   function paintSpot() {
@@ -1773,6 +1833,9 @@
   }
 
   function openTablet(on) {
+    const opening = on && !tabletOpen;
+    if (opening) recaptureFromTablet = false;
+    if (opening && tabletTab !== "garage" && introOn() && introStep() === "buy") tabletTab = "shop";
     if (on && !tabletOpen && tabletTab !== "garage" && R.shiftPlan(state) && !introOn()) tabletTab = "shift";
     tabletOpen = !!on;
     if (!tabletOpen && tabletTab === "garage") tabletTab = "shop";
@@ -1784,11 +1847,18 @@
       if (state.intro && !state.intro.done && introStep() === "desk") state.intro.desk = true;
       releaseLook();
       paintTablet();
+      if (opening) els.body.scrollTop = 0;
     }
+  }
+  function closeTablet() {
+    openTablet(false);
+    if (!canLook() || document.pointerLockElement === canvas) return;
+    recaptureFromTablet = true;
+    captureMouse();
   }
   function toggleTechTerminal() {
     if (tabletOpen && tabletTab === "garage") {
-      openTablet(false);
+      closeTablet();
       return;
     }
     spot = null;
@@ -2112,11 +2182,8 @@
         uid: b.uid,
       };
     });
-    const clearedByCrew = state.groomersWorking ? Math.floor((GUIDE_FOOT - GUIDE.z0) * R.groomPct(state) / 100) : 0;
-    const crewStrip = clearedByCrew > 0 ? {
-      x: (GUIDE.x0 + GUIDE.x1) / 2, z: GUIDE_FOOT - clearedByCrew / 2,
-      w: GUIDE.x1 - GUIDE.x0, l: clearedByCrew,
-    } : null;
+    const lanes = groomLanes();
+    const tracks = groomedTracks(lanes);
     const opts = {
       phase: state.phase,
       queue: state.queue.length,
@@ -2127,7 +2194,7 @@
       camera: { x: cam.x, y: groundY(cam.x, cam.z) + EYE, z: cam.z, yaw: cam.yaw, pitch: cam.pitch },
       rentals: rentals,
       boxes: boxes,
-      awards: R.awardCups(state),
+      awards: R.ACHIEVEMENTS.filter(function (achievement) { return state.ach[achievement.id]; }),
       liftRunning: !!state.liftRunning,
       liftRepaired: !!state.liftRepaired,
       dayT: state.phase === "shut"
@@ -2138,12 +2205,13 @@
       day: state.day || 1,
       machineLevel: stats.level,
       groomWidth: stats.width,
-      strips: crewStrip ? [crewStrip].concat(strips) : strips,
+      strips: tracks,
       machineAt: {
         x: drivePose.x,
         z: drivePose.z,
         yaw: drivePose.yaw,
         y: groundY(drivePose.x, drivePose.z),
+        inGarage: insideGarage(drivePose.x, drivePose.z),
       },
       rackStock: R.rackCount(state, "ski"),
       boardRackStock: R.rackCount(state, "board"),
@@ -2154,7 +2222,9 @@
       returning: state.returns && state.returns[0],
       till: state.till ? state.till.amount : 0,
       hands: state.hands || null,
-      guide: state.phase === "groom" && !R.slopeReady(state) ? GUIDE : null,
+      guide: state.phase === "groom" && !R.slopeReady(state) ? lanes.map(function (lane) {
+        return { ...lane, cleared: clearedIntervals(lane, tracks) };
+      }) : null,
       doorsOpen: doorsOpen,
       sleepView: sleepAnim ? { x: 7.55, y: 1.55, z: 2.15, tx: 9.05, ty: 0.85, tz: 3.35 } : null,
       lift: state.lift || 0,
@@ -2173,6 +2243,7 @@
         orbit: driveOrbit,
         camPitch: drivePitch,
         y: groundY(drivePose.x, drivePose.z),
+        inGarage: insideGarage(drivePose.x, drivePose.z),
         bladeDown: bladeDown,
       };
     }
@@ -2323,20 +2394,31 @@
         let throttle = 0;
         if (forwardHeld()) throttle += 1;
         if (backHeld()) throttle -= 0.55;
+        const oldYaw = drivePose.yaw;
         if (leftHeld()) drivePose.yaw += dt * 1.35;
         if (rightHeld()) drivePose.yaw -= dt * 1.35;
         const fx = -Math.sin(drivePose.yaw);
         const fz = -Math.cos(drivePose.yaw);
-        const stepM = stats.speed * throttle * dt;
-        const nx = drivePose.x + fx * stepM;
-        const nz = drivePose.z + fz * stepM;
+        const driveSpeed = bladeDown ? stats.speed : stats.speed * BLADE_UP_SPEED_MULTIPLIER;
+        const stepM = driveSpeed * throttle * dt;
         const ox = drivePose.x;
         const oz = drivePose.z;
-        if (inDrive(nx, nz)) { drivePose.x = nx; drivePose.z = nz; }
-        else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
-        else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
+        const steps = Math.max(1, Math.ceil(Math.abs(stepM) / 0.22));
+        for (let i = 0; i < steps; i++) {
+          const nx = drivePose.x + fx * stepM / steps;
+          const nz = Math.max(DRIVE_TOP, drivePose.z + fz * stepM / steps);
+          if (inDrive(nx, nz)) { drivePose.x = nx; drivePose.z = nz; }
+          else if (inDrive(nx, drivePose.z)) drivePose.x = nx;
+          else if (inDrive(drivePose.x, nz)) drivePose.z = nz;
+        }
         const moved = Math.hypot(drivePose.x - ox, drivePose.z - oz);
-        if (bladeDown && moved > 0.001 && (nearLane(ox, oz) || nearLane(drivePose.x, drivePose.z))) stampStrip(oz, drivePose.z);
+        if (bladeDown && moved > 0.001) {
+          const offset = stats.workOffset;
+          stampStrip(
+            ox - Math.sin(oldYaw) * offset, oz - Math.cos(oldYaw) * offset,
+            drivePose.x + fx * offset, drivePose.z + fz * offset
+          );
+        }
       } else if (!tabletOpen && !letterOpen && !spot) {
         let fwd = 0;
         let strafe = 0;
@@ -2352,7 +2434,7 @@
           const fz = -Math.cos(cam.yaw);
           const rx = Math.cos(cam.yaw);
           const rz = -Math.sin(cam.yaw);
-          const dist = WALK * dt;
+          const dist = (held.ShiftLeft || held.ShiftRight ? RUN : WALK) * dt;
           walkBy((fx * fwd + rx * strafe) / len * dist, (fz * fwd + rz * strafe) / len * dist);
         }
       }
@@ -2360,7 +2442,9 @@
         state.intro.left = true;
         state.intro.msg = "Вы вышли из магазина. Подойдите к машине и сядьте.";
       }
-      const covered = strips.length ? coverFraction() : undefined;
+      const lanes = groomLanes();
+      const covered = state.phase === "groom" && (strips.length || lanes.length > 1)
+        ? coverFraction(lanes, lanes.length > 1 ? groomedTracks(lanes) : strips) : undefined;
       const events = R.tick(state, dt, {
         drive: auto && state.phase === "groom" && !introOn(),
         serve: auto && !(state.staff.sellers > 0),
@@ -2476,6 +2560,7 @@
   canvas.addEventListener("click", function (e) {
     if (!canLook() || !world || e.button !== 0) return;
     const locked = document.pointerLockElement === canvas;
+    if (!locked && recaptureFromTablet) { captureMouse(); return; }
     const picked = locked ? gazeHit() : world.pick(e.clientX, e.clientY);
     if (!picked) {
       if (!locked) captureMouse();
@@ -2498,7 +2583,8 @@
       return;
     }
     if (picked.kind === "garageTerminal") {
-      toggleTechTerminal();
+      if (!driving) toggleTechTerminal();
+      else if (!locked) captureMouse();
       return;
     }
     if (picked.kind === "bed") { startBedSleep(); return; }
@@ -2516,8 +2602,9 @@
     }
     lookHeld = locked;
     if (locked) {
+      recaptureFromTablet = false;
       lockHintShown = false;
-      if (!canLook()) releaseLook();
+      if (!canLook() && !letterOpen) releaseLook();
     }
   });
   document.addEventListener("pointerlockerror", showMouseFallback);
@@ -2592,13 +2679,14 @@
       openTablet(!tabletOpen);
       return;
     }
-    if (t.id === "tablet-close") { openTablet(false); return; }
+    if (t.id === "tablet-close") { closeTablet(); return; }
     if (t.id === "game-settings-close") { openSettings(false); return; }
     if (t.id === "game-exit") { showMainMenu(); return; }
     const tabBtnHit = t.closest ? t.closest("[data-tab]") : null;
     if (tabBtnHit && tabBtnHit.dataset.tab) {
       tabletTab = tabBtnHit.dataset.tab;
       paintTablet();
+      els.body.scrollTop = 0;
       return;
     }
     const actBtn = t.closest ? t.closest("[data-act]") : null;
@@ -2617,7 +2705,8 @@
 
   function moveCode(code) {
     return code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD" ||
-      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight";
+      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
+      code === "ShiftLeft" || code === "ShiftRight";
   }
   function clearMovement() {
     Object.keys(held).forEach(function (key) { held[key] = false; });
@@ -2643,7 +2732,7 @@
     else if (step === "groom") act("blade");
     else if (step === "box" || step === "unpack") { if (heldBox()) tryPlace(); else pickupBox(); }
     else if (step === "lift") act("lift-start");
-    else if (step === "shop" && atCounter()) pressClosedSign();
+    else if (step === "shop" && nearPoint(SHOP_SIGN, 2.4)) pressClosedSign();
   }
 
   window.addEventListener("keydown", function (e) {
@@ -2652,10 +2741,10 @@
     const code = e.code || "";
     if (key === "escape") {
       if (performance.now() - pauseFromUnlock < 400) return;
+      if (letterOpen) { e.preventDefault(); closeLetter(); return; }
       if (document.pointerLockElement) return;
       e.preventDefault();
-      if (tabletOpen) { openTablet(false); return; }
-      if (letterOpen) { closeLetter(); return; }
+      if (tabletOpen) { closeTablet(); return; }
       if (spot) { spot = null; hudSig = ""; paintSpot(); return; }
       openSettings(!settingsOpen);
       return;
@@ -2664,7 +2753,7 @@
     if (letterOpen) {
       if (!e.repeat && (code === "KeyE" || code === "Enter" || code === "NumpadEnter" || code === "Space")) {
         e.preventDefault();
-        closeLetter();
+        closeLetter(true);
       }
       return;
     }
