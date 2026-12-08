@@ -73,6 +73,16 @@
     });
   }
 
+  function chaseDistance(ray, distance, solids, hit) {
+    let clear = distance;
+    for (const box of solids) {
+      if (box.containsPoint(ray.origin) || !ray.intersectBox(box, hit)) continue;
+      const obstruction = ray.origin.distanceTo(hit);
+      if (obstruction < clear) clear = Math.max(0, obstruction - 0.28);
+    }
+    return clear;
+  }
+
   const alpineNoise = [
     "float alpineHash(vec2 p) {",
     "  vec3 q = fract(vec3(p.xyx) * 0.1031);",
@@ -153,6 +163,9 @@
     const clock = { t: 0, name: "" };
     // Следящая камера поездки (opts.drive) и плавность ковша (drive.bladeDown).
     const chasePos = new THREE.Vector3();
+    const chasePivot = new THREE.Vector3();
+    const chaseHit = new THREE.Vector3();
+    const chaseRay = new THREE.Ray();
     let chaseInit = false;
     let bladeT = 0;
     // Шкала раскатки #groom-meter: механика шлёт opts.groomPct, графика
@@ -1099,6 +1112,8 @@
 
     const raycaster = new THREE.Raycaster();
     raycaster.far = 12;
+    const rescueRay = new THREE.Raycaster();
+    rescueRay.far = 130;
     let gazeDirty = true;
     let lastGaze = null;
     const pointer = new THREE.Vector2();
@@ -3364,8 +3379,24 @@
     // Rest room footprint sits to the right. A player outside must not swing the camera in.
     const SHOP_BOX = { x0: -4.05, x1: 4.05, z0: 0.06, z1: 6.02 };
     const REST_BOX = { x0: 4.42, x1: 9.98, z0: 0.22, z1: 4.72 };
+    const chaseSolids = [
+      new THREE.Box3(new THREE.Vector3(-4.46, 0, -0.46), new THREE.Vector3(4.46, 3.58, 6.46)),
+      new THREE.Box3(new THREE.Vector3(4.28, 0, -0.06), new THREE.Vector3(10.2, 3.52, 4.99)),
+      new THREE.Box3(new THREE.Vector3(GARAGE_X - 4.45, 0, GARAGE_Z - 3.25),
+        new THREE.Vector3(GARAGE_X + 4.45, 4.58, GARAGE_Z + 3.25)),
+    ];
     function inBox(x, z, b) {
       return x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1;
+    }
+
+    function keepChaseClear(pos) {
+      chaseRay.direction.subVectors(pos, chasePivot);
+      const distance = chaseRay.direction.length();
+      if (distance < 1e-4) return;
+      chaseRay.origin.copy(chasePivot);
+      chaseRay.direction.multiplyScalar(1 / distance);
+      const clear = chaseDistance(chaseRay, distance, chaseSolids, chaseHit);
+      if (clear < distance) chaseRay.at(clear, pos);
     }
 
     let lastFrameAt = 0;
@@ -3394,9 +3425,12 @@
         const gy = typeof drive.y === "number" ? drive.y : 0;
         const orbit = yaw + (typeof drive.orbit === "number" ? drive.orbit : 0);
         const camPitch = typeof drive.camPitch === "number" ? drive.camPitch : 0;
+        chasePivot.set(drive.x, gy + 1.65, drive.z);
         look.set(drive.x + Math.sin(orbit) * 11, gy + 5.6, drive.z + Math.cos(orbit) * 11);
+        keepChaseClear(look);
         if (!chaseInit) { chasePos.copy(look); chaseInit = true; }
         else chasePos.lerp(look, 1 - Math.exp(-dt * 7));
+        keepChaseClear(chasePos);
         camera.position.copy(chasePos);
         const aim = 11;
         camera.lookAt(
@@ -3733,22 +3767,19 @@
         const list = Array.isArray(object.material) ? object.material : [object.material];
         return list.some(function (m) { return m && !m.transparent && m.opacity !== 0; });
       }
-      function firstKind(hits) {
-        for (let i = 0; i < hits.length; i++) {
-          if (hits[i].distance > 12) continue;
-          if (!shown(hits[i].object)) continue;
-          const found = kindOf(hits[i].object);
-          if (found) return { kind: found.kind, id: found.id, distance: hits[i].distance };
-          if (blocksLook(hits[i].object)) return null;
-        }
-        return null;
+      const hits = raycaster.intersectObjects(scene.children, true);
+      for (const hit of hits) {
+        if (!shown(hit.object)) continue;
+        const found = kindOf(hit.object);
+        if (found) return { kind: found.kind, id: found.id, distance: hit.distance };
+        if (blocksLook(hit.object)) return null;
       }
-      if (center) return firstKind(raycaster.intersectObjects(scene.children, true));
-      const roots = [injuredRoot, scene];
-      for (let r = 0; r < roots.length; r++) {
-        const found = firstKind(raycaster.intersectObjects(roots[r].children, true));
-        if (found) return found;
-      }
+      const eye = camera.position;
+      if (!injuredCache.size || Math.abs(eye.x) > 3.35 || eye.z < 0.4 || eye.z > 5.85) return null;
+      rescueRay.setFromCamera(pointer, camera);
+      const markers = Array.from(injuredCache.values(), function (fig) { return fig.userData.mark; });
+      const hit = rescueRay.intersectObjects(markers, false)[0];
+      if (hit) return { kind: "injured", id: hit.object.userData.id, distance: hit.distance };
       return null;
     }
     function pick(clientX, clientY) { return pickAt(false, clientX, clientY); }
@@ -4352,7 +4383,7 @@
       g.add(ring);
       const mark = new THREE.Mesh(
         new THREE.PlaneGeometry(0.62, 0.78),
-        new THREE.MeshBasicMaterial({ map: fallMarkMap, transparent: true, depthTest: false, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ map: fallMarkMap, transparent: true, depthWrite: false, side: THREE.DoubleSide })
       );
       mark.position.y = 2.15;
       mark.renderOrder = 5;
@@ -4379,7 +4410,9 @@
           injuredRoot.add(fig);
         }
         fig.position.set(inj.x, snowY(inj.x, inj.z), inj.z);
-        fig.userData.mark.lookAt(camera.position);
+        const mark = fig.userData.mark;
+        mark.lookAt(camera.position);
+        mark.scale.setScalar(Math.max(1, camera.position.distanceTo(fig.position) / 27));
         const pulse = 1 + 0.12 * Math.sin(clock.t * 4);
         fig.userData.ring.scale.setScalar(pulse);
         fig.userData.ring.material.opacity = 0.58 + 0.24 * Math.sin(clock.t * 4 + 0.7);
@@ -4536,6 +4569,7 @@
       liftGuestX: liftGuestX,
       liftTowVisible: liftTowVisible,
       stockCounts: stockCounts,
+      chaseDistance: chaseDistance,
     };
   }
   if (typeof window !== "undefined") window.ShopWorld = { create: create };

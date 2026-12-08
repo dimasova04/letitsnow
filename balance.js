@@ -1038,8 +1038,9 @@
     }
     const w = weights(state.resort);
     GEAR_LIST.forEach(function (g) {
-      if (!gearUnlocked(state, g.id)) w[g.id] = 0;
+      if (!gearUnlocked(state, g.id) || (state.playSchedule && gearLater(g.id))) w[g.id] = 0;
     });
+    if (state.playSchedule && !state.staff.trainers) w.trainer = 0;
     let sum = 0;
     Object.keys(w).forEach(function (k) { sum += w[k]; });
     if (sum > 0) Object.keys(w).forEach(function (k) { w[k] /= sum; });
@@ -1049,6 +1050,7 @@
       x -= w[keys[i]];
       if (x <= 0) {
         const k = keys[i];
+      if (!w[k]) continue;
         if (k === "pass") return { kind: "pass" };
         if (k === "trainer") return { kind: "trainer" };
         return { kind: "gear", id: k, color: PAIR_COLORS[Math.floor(rng() * PAIR_COLORS.length)] };
@@ -1104,6 +1106,7 @@
       events.push({ type: "nope", text: "Сначала закройте магазин и лягте на кровать" });
       return events;
     }
+    events.push(...parkCounter(state));
     startMorning(state, events, false);
     events.push(upgradeEvent("Ночь прошла. Раскатайте трассу."));
     return events;
@@ -1278,10 +1281,16 @@
   // Once per save: 1000 stars when the slope first reaches 99%.
   // The 100-star repair is a separate trip outside, and it does not repeat.
   function payFirstGroom(state, events) {
-    const introOpen = !!(state.intro && !state.intro.done);
-    const neverLanded = introOpen && (state.cash || 0) === 0;
-    if (state.groomReward && !neverLanded) return;
+    if (state.groomRewardPaid) return;
+    // Older saves could mark the reward before paying it. Only recover it
+    // when the lesson is still open and there is no evidence of spending it.
+    if (state.groomReward && (!state.intro || state.intro.done || state.cash !== 0 ||
+        state.skisBought || state.boardsBought || state.liftRepaired)) {
+      state.groomRewardPaid = true;
+      return;
+    }
     state.groomReward = true;
+    state.groomRewardPaid = true;
     state.cash += GROOM_REWARD;
     events.push(upgradeEvent("Склон готов к запуску. В кассе 1000 ★."));
   }
@@ -2314,7 +2323,12 @@
     shown.intro.groomed = true;
     shown.cash = 0;
     tick(shown, 0.05, { covered: 1, holdClosed: true });
-    assert(shown.cash === GROOM_REWARD, "stars still arrive if the morning was marked done with an empty till");
+    assert(shown.cash === 0, "spending a recovered reward does not grant it again");
+    const emptyTill = freshState();
+    emptyTill.intro = { done: false, groomed: true };
+    emptyTill.groomReward = true;
+    tick(emptyTill, 0.05, { covered: 1, holdClosed: true });
+    assert(emptyTill.cash === GROOM_REWARD, "legacy saves with a missed reward are repaired once");
     const shortOf = freshState();
     tick(shortOf, 0.05, { covered: 0.984, holdClosed: true });
     assert(shortOf.cash === 0, "98 on the meter is not the reward yet");
