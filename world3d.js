@@ -73,6 +73,21 @@
     });
   }
 
+  const alpineNoise = [
+    "float alpineHash(vec2 p) {",
+    "  vec3 q = fract(vec3(p.xyx) * 0.1031);",
+    "  q += dot(q, q.yzx + 33.33);",
+    "  return fract((q.x + q.y) * q.z);",
+    "}",
+    "float alpineNoise(vec2 p) {",
+    "  vec2 i = floor(p);",
+    "  vec2 t = fract(p);",
+    "  t *= t * (3.0 - 2.0 * t);",
+    "  return mix(mix(alpineHash(i), alpineHash(i + vec2(1.0, 0.0)), t.x),",
+    "             mix(alpineHash(i + vec2(0.0, 1.0)), alpineHash(i + vec2(1.0)), t.x), t.y);",
+    "}",
+  ].join("\n");
+
   function create(canvas) {
     const THREE = window.THREE;
     if (!THREE || !canvas) return null;
@@ -194,7 +209,7 @@
     scene.add(sun.target);
     // Небо синее сверху, тёплый отсвет снизу: у шаров и коробок появляется
     // объём, а тень на снегу выходит голубой, не серой.
-    const hemi = new THREE.HemisphereLight(0xc2dcff, 0xdcd2c6, 1.15);
+    const hemi = new THREE.HemisphereLight(0xb4cef1, 0xaaa49c, 1.15);
     scene.add(hemi);
 
     // Тёплые лампы зала. Днём горят вполсилы (раньше 20 %), к вечеру — в полную:
@@ -206,18 +221,18 @@
       warmLights.push({ light: light, base: base, day: dayLevel == null ? LAMP_DAY : dayLevel });
       return light;
     }
-    const lampA = warmLight(new THREE.PointLight(0xffd9a8, 13, 9, 2), 13);
+    const lampA = warmLight(new THREE.PointLight(0xffdbad, 7, 5.2, 2), 7);
     lampA.position.set(-1.4, 2.55, 3.2);
     scene.add(lampA);
-    const lampB = warmLight(new THREE.PointLight(0xffe0b6, 12, 9, 2), 12);
+    const lampB = warmLight(new THREE.PointLight(0xffdfb8, 7, 5.2, 2), 7);
     lampB.position.set(1.8, 2.5, 2.2);
     scene.add(lampB);
 
     // Day cycle: mechanics sends opts.dayT (0..1 of the open day, see
     // SYNC.md); groom phase is dawn. Sun, lamps, sky and fog follow it.
     const skyDay = 0x8ecaf0, skyLow = 0x8ecaf0;
-    const fogDay = 0xc5e4f6, fogLow = 0xc5e4f6;
-    const sunNoon = 0xfff6e4, sunWarm = 0xffb37a;
+    const fogDay = 0xadc7df, fogLow = 0xc1bdc8;
+    const sunNoon = 0xfff0d7, sunWarm = 0xffbc8d;
     const colA = new THREE.Color(), colB = new THREE.Color();
     const nightSky = new THREE.Group();
     const starPositions = new Float32Array(180 * 3);
@@ -253,6 +268,7 @@
       sunDir: { value: new THREE.Vector3(0, 1, 0) },
       sunColor: { value: new THREE.Color(0xfff2dd) },
       sunGlow: { value: 1.0 },
+      cloudShift: { value: 0.0 },
     };
     const skyMat2 = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -269,8 +285,9 @@
       fragmentShader: [
         "uniform vec3 topColor, horizonColor, bottomColor, sunColor;",
         "uniform vec3 sunDir;",
-        "uniform float sunGlow;",
+        "uniform float sunGlow, cloudShift;",
         "varying vec3 vDir;",
+        alpineNoise,
         "void main() {",
         "  vec3 d = normalize(vDir);",
         "  float h = d.y;",
@@ -278,7 +295,15 @@
         "    ? mix(horizonColor, topColor, pow(min(h * 1.55, 1.0), 0.6))",
         "    : mix(horizonColor, bottomColor, min(-h * 3.0, 1.0));",
         "  float s = max(dot(d, normalize(sunDir)), 0.0);",
-        "  sky += sunColor * (pow(s, 420.0) * 2.2 + pow(s, 7.0) * 0.34) * sunGlow;",
+        "  vec2 cloudUV = d.xz / max(0.34, h + 0.44) * vec2(2.6, 4.7);",
+        "  cloudUV.x += cloudShift;",
+        "  float cloud = alpineNoise(cloudUV) * 0.58",
+        "              + alpineNoise(cloudUV * 2.08 + 17.0) * 0.29",
+        "              + alpineNoise(cloudUV * 4.29 - 6.0) * 0.13;",
+        "  cloud = smoothstep(0.57, 0.83, cloud) * smoothstep(0.055, 0.2, h);",
+        "  vec3 cloudLight = mix(horizonColor, sunColor, 0.38 + s * 0.37);",
+        "  sky = mix(sky, cloudLight, cloud * sunGlow * 0.64);",
+        "  sky += sunColor * (pow(s, 620.0) * 1.7 + pow(s, 12.0) * 0.23) * sunGlow;",
         "  gl_FragColor = vec4(sky, 1.0);",
         // Раньше купол выводил линейный цвет без перевода в sRGB: небо
         // выходило темнее и грязнее заданных цветов (ночная синь в полдень).
@@ -326,15 +351,14 @@
       const a = 0.28 + (Math.PI - 0.56) * t;
       const sx = Math.cos(a) * 22;
       const sy = 1.5 + up * 14;
-      sun.position.set(camera.position.x + sx, sy, camera.position.z - 9);
+      sun.position.set(camera.position.x + sx, camera.position.y + sy, camera.position.z - 9);
       sun.target.position.set(camera.position.x, camera.position.y - 1.2, camera.position.z);
       sun.shadow.camera.updateProjectionMatrix();
-      sun.intensity = (1.2 + 2.1 * up) * (1 - night) + 0.08 * night;
+      sun.intensity = (1.55 + 1.45 * up) * (1 - night) + 0.08 * night;
       sun.color.copy(colA.set(sunNoon).lerp(colB.set(sunWarm), 1 - up)).lerp(colB.set(0x9ebcff), night);
-      // Заполняющий свет неба на рассвете и закате теперь сильнее полуденного
-      // (раньше падал втрое, и снег серел) и теплеет к персиковому.
-      hemi.intensity = (1.9 - 0.9 * up) * (1 - night) + 0.14 * night;
-      hemi.color.copy(colA.set(0xc2dcff).lerp(colB.set(0xffe4d2), (1 - up) * 0.7)).lerp(colB.set(0x8fa8d8), night);
+      // Cold skylight keeps relief readable beneath the warm direct light.
+      hemi.intensity = (0.83 + 0.20 * up) * (1 - night) + 0.14 * night;
+      hemi.color.copy(colA.set(0xb6d5f6).lerp(colB.set(0xa6bee9), 1 - up)).lerp(colB.set(0x8fa8d8), night);
       const glow = t < 0.7 ? 0 : (t - 0.7) / 0.3; // lamps fade in near dusk
       for (let wi = 0; wi < warmLights.length; wi++) {
         const wl = warmLights[wi];
@@ -345,18 +369,19 @@
       twinkleGarland((0.84 + 0.16 * glow) * (1 - night) + night);
       scene.background.copy(colA.set(skyDay).lerp(colB.set(skyLow), 1 - up)).lerp(colB.set(0x071426), night);
       // Тёплая дымка у горизонта на рассвете/закате — сливает туман с куполом.
-      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(0xeec9a0), (1 - up) * 0.55)).lerp(colB.set(0x14253b), night);
+      scene.fog.color.copy(colA.set(fogDay).lerp(colB.set(fogLow), 1 - up)).lerp(colB.set(0x14253b), night);
       nightSky.visible = night > 0.01;
       starMat.opacity = night;
       moonMat.opacity = night;
       // Купол неба следует за камерой и повторяет состояние дня.
       skyDome.position.copy(camera.position);
-      skyUni.topColor.value.copy(colA.set(0x2e6db4).lerp(colB.set(0x27406e), 1 - up)).lerp(colB.set(0x050d1c), night);
-      skyUni.horizonColor.value.copy(colA.set(0xcfe7f7).lerp(colB.set(0xf2b57e), 1 - up)).lerp(colB.set(0x0a1626), night);
+      skyUni.topColor.value.copy(colA.set(0x357ab3).lerp(colB.set(0x344c79), 1 - up)).lerp(colB.set(0x050d1c), night);
+      skyUni.horizonColor.value.copy(scene.fog.color);
       skyUni.bottomColor.value.copy(colA.set(0x9db8cc).lerp(colB.set(0x6b7b96), 1 - up)).lerp(colB.set(0x030910), night);
-      skyUni.sunDir.value.copy(sun.position).normalize();
+      skyUni.sunDir.value.subVectors(sun.position, sun.target.position).normalize();
       skyUni.sunColor.value.copy(sun.color);
-      skyUni.sunGlow.value = Math.max(0, up) * (1 - night);
+      skyUni.sunGlow.value = (0.35 + 0.65 * up) * (1 - night);
+      skyUni.cloudShift.value = (clock.t * 0.010) % 512;
     }
 
     const fallbackGround = new THREE.Group();
@@ -602,17 +627,27 @@
     guest.add(guestLabel);
     scene.add(guest);
     let guestWalk = { id: 0, t: 1 };
-    const returner = makePerson(0x2f5f93, false);
+    const waitingGuests = new THREE.Group();
+    scene.add(waitingGuests);
+    let standardGuest = null;
+    let clubGuest = null;
+    const returner = new THREE.Group();
     returner.position.set(1.15, 0, 0.95);
     returner.rotation.y = 0.15;
     returner.userData.kind = "returner";
     returner.visible = false;
     const returnLabel = headCard();
+    returnLabel.position.y = 2.13;
+    returnLabel.scale.setScalar(0.78);
     returner.add(returnLabel);
     scene.add(returner);
-    let returnWalk = { id: 0, t: 1 };
+    const returnWalk = { token: null, t: 0 };
+    let returnFigure = null;
+    let animateReturner = null;
+    const returnKits = new Map();
     const tillPay = new THREE.Group();
     tillPay.visible = false;
+    tillPay.userData.kind = "till";
     scene.add(tillPay);
     let loosePass = null;
     let passTex = null;
@@ -834,7 +869,7 @@
       (function (level) {
         if (!THREE.GLTFLoader) return; // loader не подключён — только фолбэк
         new THREE.GLTFLoader().load(
-          "assets/machines/machine_" + level + ".glb?v=20261202models",
+          "assets/machines/machine_" + level + ".glb?v=20261208season",
           function (gltf) {
             const m = gltf.scene;
             // Экспорт кладёт нос на +Z. −π/2 ставит его на −X якоря, как у процедурного снегохода.
@@ -860,12 +895,6 @@
       })(lv);
     }
 
-    const shopHit = addBox(0, 1.6, -0.2, 7.6, 3.2, 0.2, mat(0x6b4032), false);
-    shopHit.userData.kind = "shop";
-    shopHit.material.transparent = true;
-    shopHit.material.opacity = 0;
-    shopHit.material.depthWrite = false;
-
     const injuredRoot = new THREE.Group();
     scene.add(injuredRoot);
 
@@ -889,6 +918,78 @@
     }
     let skiTpl = null;
     let boardTpl = null;
+
+    function tintNamedMaterials(model, colors) {
+      const shades = new Map();
+      function tint(material) {
+        const color = colors[material.name];
+        if (typeof color !== "number") return material;
+        if (!shades.has(material)) {
+          const colored = material.clone();
+          colored.color.setHex(color);
+          shades.set(material, colored);
+        }
+        return shades.get(material);
+      }
+      model.traverse(function (o) {
+        if (o.isMesh && o.material) o.material = Array.isArray(o.material) ? o.material.map(tint) : tint(o.material);
+      });
+    }
+
+    function returnKit(item) {
+      const id = item.id || "ski1";
+      const board = item.cat === "board" || /^board/.test(id);
+      const color = item.color == null ? 0xf2b134 : item.color;
+      const template = board ? boardTpl : skiTpl;
+      const key = id + "|" + color + "|" + Boolean(template);
+      if (!returnKits.has(key)) {
+        const kit = new THREE.Group();
+        kit.position.set(0.35, board ? 0.94 : 0.99, 0.31);
+        kit.rotation.z = board ? -0.19 : -0.24;
+        for (const x of board ? [0] : [-0.047, 0.047]) {
+          const piece = template ? template.clone(true) : makeSki(id, color);
+          if (template) {
+            piece.rotation.x = Math.PI / 2;
+            tintNamedMaterials(piece, { M_Ski_Red: color, M_Board: color });
+          }
+          piece.position.set(x, 0, x < 0 ? 0.025 : 0);
+          piece.scale.setScalar(board ? 0.88 : 0.92);
+          kit.add(piece);
+        }
+        returnKits.set(key, kit);
+      }
+      return returnKits.get(key);
+    }
+
+    function setupReturnFigure(model) {
+      returnFigure = model.clone(true);
+      tintNamedMaterials(returnFigure, { M_Suit: 0x287a91, M_Helmet: 0xd9a961 });
+      returner.add(returnFigure);
+      const root = returnFigure.getObjectByName("character_root");
+      if (!root) return;
+      function pivot(x, y, z, names) {
+        const joint = new THREE.Group();
+        joint.position.set(x, y, z);
+        root.add(joint);
+        for (const name of names) {
+          const piece = root.getObjectByName(name) || root.getObjectByName(name.replace("001", ".001"));
+          if (piece) joint.attach(piece);
+        }
+        return joint;
+      }
+      const left = pivot(-0.1, 0.84, 0, ["leg", "boot"]);
+      const right = pivot(0.1, 0.84, 0, ["leg001", "boot001"]);
+      const freeArm = pivot(-0.22, 1.37, 0, ["arm", "glove"]);
+      const grip = pivot(0.22, 1.37, 0, ["arm001", "glove001"]);
+      grip.rotation.set(-0.59, 0, 0.07);
+      animateReturner = function (t) {
+        const swing = 0.14 * Math.sin(t * Math.PI * 4) * Math.sin(t * Math.PI);
+        left.rotation.x = swing;
+        right.rotation.x = -swing;
+        freeArm.rotation.x = -swing * 0.6;
+        returnFigure.position.y = Math.abs(swing) * 0.09;
+      };
+    }
     function makeRider(id, colorHex) {
       const g = new THREE.Group();
       const body = new THREE.Group();
@@ -995,10 +1096,11 @@
 
     // Облака над хребтом. Декоративных лыжников нет: на склоне только те,
     // кому уже выдали пару. Иначе фигура появлялась сразу после J.
-    const clouds = cloudBank();
-    scene.add(clouds);
 
     const raycaster = new THREE.Raycaster();
+    raycaster.far = 12;
+    let gazeDirty = true;
+    let lastGaze = null;
     const pointer = new THREE.Vector2();
     const look = new THREE.Vector3();
     const cams = {
@@ -1145,74 +1247,200 @@
     // серо-бежевого), шероховатость и металличность. Лыжи и шлемы были
     // «металлом» и отражали небо молочной плёнкой — теперь это крашеный пластик.
     const LOOK = {
-      M_Wood: { color: 0xd2a779, roughness: 0.84 },
-      M_WoodLight: { color: 0xe6c392, roughness: 0.78 },
-      M_WoodDark: { color: 0x7c543c, roughness: 0.86 },
+      M_Wood: { color: 0xaf845d, roughness: 0.73 },
+      M_WoodLight: { color: 0xd7ae7b, roughness: 0.62 },
+      M_WoodDark: { color: 0x845d43, roughness: 0.69 },
       M_RestWall: { color: 0xcdb593, roughness: 0.92 },
       M_Roof: { roughness: 0.78, metalness: 0.08 },
       // Стекло без «металла»: лампы зала не горят в витрине белыми пятнами.
       M_ShopGlass: { roughness: 0.06, metalness: 0 },
-      M_Ski_Red: { color: 0xd8483c, roughness: 0.45, metalness: 0.04 },
-      M_Ski_Blue: { color: 0x3f86d6, roughness: 0.45, metalness: 0.04 },
-      M_Ski_Gold: { color: 0xf0b43c, roughness: 0.4, metalness: 0.18 },
-      M_Ski_Green: { color: 0x4fae6a, roughness: 0.45, metalness: 0.04 },
-      M_Ski_Pink: { color: 0xee86b4, roughness: 0.45, metalness: 0.04 },
+      M_Ski_Red: { color: 0xba443a, roughness: 0.32, metalness: 0.04 },
+      M_Ski_Blue: { color: 0x3679bc, roughness: 0.32, metalness: 0.04 },
+      M_Ski_Gold: { color: 0xdca037, roughness: 0.31, metalness: 0.07 },
+      M_Ski_Green: { color: 0x42945c, roughness: 0.32, metalness: 0.04 },
+      M_Ski_Pink: { color: 0xcd679c, roughness: 0.32, metalness: 0.04 },
+      M_SkiEdge: { roughness: 0.29, metalness: 0.8 },
+      M_BindingHardware: { roughness: 0.38, metalness: 0.65 },
+      M_BindingCushion: { roughness: 0.88, metalness: 0 },
       M_Helmet: { roughness: 0.5 },
-      M_Pine: { color: 0x3c7a55, roughness: 0.92 },
-      M_PineSnow: { color: 0xf7fbff, roughness: 0.78 },
-      M_Bark: { color: 0x6b4632, roughness: 0.92 },
+      M_Pine: { color: 0x2d6849, roughness: 0.94 },
+      M_PineSnow: { color: 0xe9f3fb, roughness: 0.90 },
+      M_Bark: { color: 0x624638, roughness: 0.95 },
       // Неподготовленный снег остаётся темнее белых полос ратрака, но уже не серый.
-      M_Snow_Raw: { color: 0xcbd5e4, roughness: 0.96 },
-      M_Snow_Forest: { color: 0xf1f5fb, roughness: 0.93 },
+      M_Snow_Raw: { color: 0xd7dfe7, roughness: 0.96 },
+      M_Snow_Forest: { color: 0xeaf0f6, roughness: 0.93 },
       M_BedBlanket: { roughness: 0.95 },
     };
     const INDOOR_FILE = /^(shop|rest_room|rack_five_colors|snowboard_rack|order_table|delivery_box)\.glb/;
     const INDOOR_ENV = 0.45; // под крышей неба в отражениях меньше
-    // Зерно снега в мировых координатах: UV склона на весь хребет, текстура
-    // по ним растянулась бы в два пятна.
-    function snowShade(m) {
-      m.onBeforeCompile = function (shader) {
-        shader.vertexShader = "varying vec3 vSnowWorld;\n" + shader.vertexShader.replace(
-          "#include <begin_vertex>",
-          "#include <begin_vertex>\n  vSnowWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;"
-        );
-        shader.fragmentShader = "varying vec3 vSnowWorld;\n" + shader.fragmentShader.replace(
-          "#include <color_fragment>",
-          [
+
+    function shadeShopWood(material, axis, planked = false) {
+      const projection = {
+        x: "vec2(vTimber.x, vTimber.y + vTimber.z)",
+        y: "vec2(vTimber.y, vTimber.x * 0.20 + vTimber.z)",
+        z: "vec2(vTimber.z, vTimber.y + vTimber.x)",
+      }[axis];
+      material.customProgramCacheKey = function () { return "shop-timber-" + axis + "-" + planked; };
+      material.onBeforeCompile = function (shader) {
+        shader.vertexShader = "varying vec3 vTimber;\nvarying vec2 vTimberSeed;\n" + shader.vertexShader.replace(
+          "#include <begin_vertex>", [
+            "#include <begin_vertex>",
+            "vTimber = position;",
+            "vec4 timberOrigin = vec4(0.0, 0.0, 0.0, 1.0);",
+            "#ifdef USE_INSTANCING",
+            "  vTimber *= vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));",
+            "  timberOrigin = instanceMatrix * timberOrigin;",
+            "#endif",
+            "vTimberSeed = (modelMatrix * timberOrigin).xz * vec2(0.27, 0.51);",
+          ].join("\n"));
+        shader.fragmentShader = "varying vec3 vTimber;\nvarying vec2 vTimberSeed;\n" + alpineNoise + "\n" +
+          shader.fragmentShader.replace("#include <color_fragment>", [
             "#include <color_fragment>",
+            "vec2 timber = " + projection + " + vTimberSeed;",
+            "vec2 knotUV = timber * vec2(1.7, 6.7);",
+            "vec2 knotCell = floor(knotUV);",
+            "vec2 knotCenter = vec2(0.37 + 0.23 * alpineHash(knotCell + 4.0), 0.4 + 0.19 * alpineHash(knotCell - 7.0));",
+            "vec2 knotDelta = (fract(knotUV) - knotCenter) * vec2(0.86, 2.45);",
+            "float knotDistance = length(knotDelta);",
+            "float knot = (1.0 - smoothstep(0.018, 0.33, knotDistance)) * step(0.71, alpineHash(knotCell + 1.0));",
+            "float flowing = timber.y + 0.021 * alpineNoise(timber * vec2(2.0, 8.0));",
+            "flowing += knot * (knotDelta.y < 0.0 ? -0.024 : 0.024);",
+            "float bands = alpineNoise(vec2(timber.x * 4.8, flowing * 84.0));",
+            "float fibers = alpineNoise(vec2(timber.x * 24.0, flowing * 230.0));",
+            "float detail = 1.0 - smoothstep(0.0015, 0.014, fwidth(flowing));",
+            "float figure = alpineNoise(timber * vec2(2.0, 17.0));",
+            "float knotRings = knot * (0.76 + 0.24 * cos(knotDistance * 75.0));",
+            "float timberHeight = 0.0013 * (bands - 0.5) + detail * 0.00055 * (fibers - 0.5) - 0.001 * knotRings;",
+            ...(planked ? [
+              "float course = vTimber.y / 0.235;",
+              "float courseLine = 1.0 - smoothstep(0.004, 0.013 + fwidth(course), min(fract(course), 1.0 - fract(course)));",
+              "diffuseColor.rgb *= (0.94 + 0.10 * alpineHash(vec2(floor(course), 19.0))) * (1.0 - 0.18 * courseLine);",
+              "timberHeight -= 0.0012 * courseLine;",
+            ] : []),
+            "diffuseColor.rgb *= 0.78 + 0.26 * figure + 0.21 * bands + detail * 0.10 * (fibers - 0.5) - 0.19 * knotRings;",
+          ].join("\n"))
+          .replace("#include <normal_fragment_maps>", [
+            "#include <normal_fragment_maps>",
             "{",
-            "  vec3 p = vSnowWorld;",
-            "  float drift = sin(p.x * 0.11 + p.z * 0.07);",
-            "  float n = sin(p.x * 1.7 + p.z * 0.9) * sin(p.z * 1.4 - p.x * 0.6);",
-            "  n += sin(p.x * 4.8 + p.z * 5.2) * 0.35;",
-            "  diffuseColor.rgb *= 0.92 + 0.05 * drift + 0.045 * n;",
+            "  vec3 dx = dFdx(-vViewPosition);",
+            "  vec3 dy = dFdy(-vViewPosition);",
+            "  vec3 r1 = cross(dy, normal);",
+            "  vec3 r2 = cross(normal, dx);",
+            "  float det = dot(dx, r1);",
+            "  if (abs(det) > 1e-8) normal = normalize(abs(det) * normal - sign(det) *",
+            "    (dFdx(timberHeight) * r1 + dFdy(timberHeight) * r2));",
             "}",
+          ].join("\n"));
+      };
+      return material;
+    }
+
+    function shopWood(color, axis, roughness, options) {
+      return shadeShopWood(dmat(color, roughness, options), axis);
+    }
+    // Use world-space detail so a rock, a roof and the slope retain their own scale.
+    function shadeAlpineSurface(m, surface) {
+      m.customProgramCacheKey = function () { return "alpine-" + surface; };
+      m.onBeforeCompile = function (shader) {
+        shader.vertexShader = "varying vec3 vAlpineWorld;\n" + shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          [
+            "#include <begin_vertex>",
+            "  vec4 alpinePosition = vec4(transformed, 1.0);",
+            "#ifdef USE_INSTANCING",
+            "  alpinePosition = instanceMatrix * alpinePosition;",
+            "#endif",
+            "  vAlpineWorld = (modelMatrix * alpinePosition).xyz;",
           ].join("\n")
         );
+        shader.fragmentShader = "varying vec3 vAlpineWorld;\n" + alpineNoise + "\n" + shader.fragmentShader.replace(
+          "#include <color_fragment>",
+          (surface === "rock" ? [
+            "#include <color_fragment>",
+            "  vec3 p = vAlpineWorld;",
+            "  float snowCover = smoothstep(0.39, 0.68, diffuseColor.g);",
+            "  float strata = alpineNoise(vec2(p.x * 0.35 + p.z * 0.26, p.y * 1.47 + p.x * 0.21));",
+            "  float mineral = alpineNoise(p.xz * 0.71 + p.y * 0.33);",
+            "  float detail = mix(0.70 + 0.31 * strata + 0.14 * mineral, 0.88 + 0.15 * mineral, snowCover);",
+            "  diffuseColor.rgb *= detail;",
+          ] : [
+            "#include <color_fragment>",
+            "  vec2 p = vAlpineWorld.xz;",
+            "  float drift = alpineNoise(vec2(p.x * 0.42 + p.y * 0.12, p.y * 0.19));",
+            "  float ripple = alpineNoise(vec2(p.x * 1.7 + p.y * 0.6, p.y * 0.77));",
+            "  float grain = alpineNoise(p * 21.0);",
+            "  float grainFade = 1.0 - smoothstep(0.15, 0.58, max(fwidth(p.x), fwidth(p.y)));",
+            "  diffuseColor.rgb *= 0.83 + 0.15 * drift + 0.07 * ripple + 0.037 * grain * grainFade;",
+            ...(surface === "terrain" ? [
+              // The packed pedestrian approach is part of the snow material.
+              "  float walk = clamp((-p.y - 1.65) / 18.0, 0.0, 1.0);",
+              "  float center = 0.25 + 15.8 * (walk * walk * (3.0 - 2.0 * walk));",
+              "  float edge = abs(p.x - center) + (ripple - 0.5) * 0.47;",
+              "  float tread = (1.0 - smoothstep(0.48, 1.45, edge))",
+              "               * smoothstep(0.75, 2.5, -p.y) * (1.0 - smoothstep(17.2, 20.7, -p.y));",
+              "  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.82, 0.87), tread * (0.68 + 0.20 * ripple));",
+            ] : []),
+          ]).join("\n")
+        );
+        if (surface === "terrain") {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", [
+            "#include <normal_fragment_maps>",
+            "{",
+            "  float relief = ((drift - 0.5) * 0.035 + (ripple - 0.5) * 0.018",
+            "                + (grain - 0.5) * grainFade * 0.0015) * (1.0 - tread * 0.68);",
+            "  vec3 dx = dFdx(-vViewPosition);",
+            "  vec3 dy = dFdy(-vViewPosition);",
+            "  vec3 r1 = cross(dy, normal);",
+            "  vec3 r2 = cross(normal, dx);",
+            "  float det = dot(dx, r1);",
+            "  if (abs(det) > 1e-8) {",
+            "    vec3 gradient = sign(det) * (dFdx(relief) * r1 + dFdy(relief) * r2);",
+            "    normal = normalize(abs(det) * normal - gradient);",
+            "  }",
+            "}",
+          ].join("\n"));
+        }
       };
       m.needsUpdate = true;
     }
     function lookPass(root, file) {
       const indoor = INDOOR_FILE.test(file || "");
+      const woods = new Map();
       root.traverse(function (o) {
         if (!o.isMesh || !o.material) return;
-        const list = Array.isArray(o.material) ? o.material : [o.material];
+        const multi = Array.isArray(o.material);
+        const list = multi ? o.material.slice() : [o.material];
+        let changed = false;
         for (let i = 0; i < list.length; i++) {
           const m = list[i];
           if (!m) continue;
           // Стекло не должно отбрасывать тень: через витрину в зал идёт солнце.
           if (m.transparent && m.opacity < 0.6) o.castShadow = false;
-          if (m.userData.lookDone) continue;
-          m.userData.lookDone = true;
-          const rule = LOOK[m.name];
-          if (rule) {
-            if (rule.color != null && m.color) m.color.setHex(rule.color);
-            if (rule.roughness != null) m.roughness = rule.roughness;
-            if (rule.metalness != null) m.metalness = rule.metalness;
+          if (!m.userData.lookDone) {
+            m.userData.lookDone = true;
+            const rule = LOOK[m.name];
+            if (rule) {
+              if (rule.color != null && m.color) m.color.setHex(rule.color);
+              if (rule.roughness != null) m.roughness = rule.roughness;
+              if (rule.metalness != null) m.metalness = rule.metalness;
+            }
+            if (indoor && typeof m.envMapIntensity === "number") m.envMapIntensity = INDOOR_ENV;
+            if (m.name && m.name.indexOf("M_Snow") === 0) {
+              shadeAlpineSurface(m, file === "terrain.glb" ? "terrain" : "snow");
+            }
+            if (m.name === "M_RidgeSurface") shadeAlpineSurface(m, "rock");
           }
-          if (indoor && typeof m.envMapIntensity === "number") m.envMapIntensity = INDOOR_ENV;
-          if (m.name && m.name.indexOf("M_Snow") === 0) snowShade(m);
+          if (indoor && /^M_Wood(?:Light|Dark)?$/.test(m.name)) {
+            const name = o.name || "";
+            const axis = /divider|jamb|leg|post/.test(name) ? "y" : /wall_left|wall_right|^shelf/.test(name) ? "z" : "x";
+            const planked = file === "shop.glb" && /^wall_/.test(name);
+            const key = m.uuid + "|" + axis + "|" + planked;
+            if (!woods.has(key)) woods.set(key, shadeShopWood(m.clone(), axis, planked));
+            list[i] = woods.get(key);
+            changed = true;
+          }
         }
+        if (changed) o.material = multi ? list : list[0];
       });
       return root;
     }
@@ -1228,64 +1456,194 @@
     function loadResort(file, done) {
       if (!THREE.GLTFLoader) return;
       new THREE.GLTFLoader().load(
-        "assets/resort/" + file + "?v=20261202models",
+        "assets/resort/" + file + "?v=20261208season",
         function (gltf) { done(prepModel(gltf.scene, file)); },
         undefined,
         function () { done(null); }
       );
     }
     const hillShift = new THREE.Vector3(0, -0.35, -15);
+    let mountainsLoaded = false;
+    function updateAlpineDistance() {
+      camera.far = mountainsLoaded ? 640 : 360;
+      camera.updateProjectionMatrix();
+      scene.fog.near = 53;
+      scene.fog.far = mountainsLoaded ? 510 : 240;
+    }
+
+    const pineTpls = [null, null, null];
+    let pinesPlaced = false;
     loadResort("terrain.glb", function (model) {
       if (!model) return;
       model.position.copy(hillShift);
       terrainModel = model;
       scene.add(model);
+      model.updateMatrixWorld(true);
       fallbackPeaks.visible = false;
-      camera.far = 360;
-      camera.updateProjectionMatrix();
-      scene.fog.near = 55;
-      scene.fog.far = 240;
+      updateAlpineDistance();
+      placeAlpineGroundDetail();
+      tryPines();
     });
-    const pineTpls = [null, null, null];
-    let pinesPlaced = false;
-    function forestSpots() {
-      const spots = [];
-      function add(x, z, kind) {
-        const onRidge = Math.abs(x) > 20;
-        spots.push({
-          x: x,
-          z: z,
-          y: snowY(onRidge ? 0 : x, z),
-          kind: kind,
-          yaw: Math.abs((x * 12.3 + z) % 6.28),
-        });
-      }
-      for (let i = 0; i < 10; i++) add(-42, -50 - i * 8, i % 3);
-      for (let i = 0; i < 10; i++) add(46, -50 - i * 8, (i + 1) % 3);
-      [[-36, -12], [-34, -24], [-38, -32], [34, -12], [38, -24], [36, -32]].forEach(function (p, i) {
-        add(p[0], p[1], i % 3);
-      });
-      [[-8, -127], [-2, -127], [4, -127], [10, -127]].forEach(function (p, i) {
-        add(p[0], p[1], i % 3);
-      });
-      return spots;
+
+    function alpineRandom(seed) {
+      let n = seed >>> 0;
+      return function () {
+        n = (Math.imul(n, 1664525) + 1013904223) >>> 0;
+        return n / 4294967296;
+      };
     }
+
+    function placeAlpineInstances(parent, name, geometry, material, spots, castShadow, partMatrix, tint = true) {
+      if (!spots.length) return;
+      const batch = new THREE.InstancedMesh(geometry, material, spots.length);
+      batch.name = name;
+      const pose = new THREE.Object3D();
+      const transform = new THREE.Matrix4();
+      spots.forEach(function (spot, i) {
+        pose.position.set(spot.x, spot.y, spot.z);
+        pose.rotation.y = spot.yaw;
+        pose.scale.set(spot.size, spot.height, spot.size);
+        pose.updateMatrix();
+        transform.copy(pose.matrix);
+        if (partMatrix) transform.multiply(partMatrix);
+        batch.setMatrixAt(i, transform);
+        if (tint && spot.color) batch.setColorAt(i, spot.color);
+      });
+      batch.castShadow = castShadow;
+      batch.receiveShadow = true;
+      batch.instanceMatrix.needsUpdate = true;
+      if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+      batch.computeBoundingSphere();
+      parent.add(batch);
+    }
+
+    function forestGroves() {
+      const random = alpineRandom(187);
+      const locations = [
+        [-31, -15, 6, 8, 6], [30, -20, 6, 9, 7],
+        [-36, -36, 8, 9, 9], [34, -42, 8, 10, 9],
+        [-42, -60, 10, 11, 8], [41, -67, 9, 10, 9],
+        [-38, -92, 9, 14, 8], [41, -98, 9, 13, 8],
+        [-30, -116, 5, 6, 5], [30, -118, 5, 6, 5],
+      ];
+      return locations.map(function ([gx, gz, dx, dz, count]) {
+        const spots = [];
+        for (let attempt = 0; attempt < count * 6 && spots.length < count; attempt++) {
+          const x = gx + (random() * 2 - 1) * dx;
+          const z = gz + (random() * 2 - 1) * dz;
+          if (Math.abs(x) < 26.6 || spots.some(function (s) { return Math.hypot(s.x - x, s.z - z) < 2.8; })) continue;
+          const size = 0.62 + random() * 0.45;
+          spots.push({ x: x, y: onTerrain(x, z, snowY(x, z)) - 0.07, z: z,
+            yaw: random() * Math.PI * 2, kind: Math.floor(random() * 3), size: size * (0.82 + random() * 0.22),
+            height: size * (0.90 + random() * 0.38),
+            color: new THREE.Color().setRGB(0.78 + random() * 0.19, 0.82 + random() * 0.17, 0.77 + random() * 0.20) });
+        }
+        return spots;
+      });
+    }
+
+    function makeAlpineRock(seed) {
+      const geometry = new THREE.IcosahedronGeometry(1, 2);
+      const position = geometry.getAttribute("position");
+      const colors = new Float32Array(position.count * 3);
+      const stone = new THREE.Color(0x667280);
+      const snowCap = new THREE.Color(0xe4eff7);
+      const color = new THREE.Color();
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+        const ridge = Math.sin(5.3*x + 7.8*z + seed);
+        const chip = Math.sin(12.1*z - 8.4*x + 6.4*y + seed * 0.63);
+        const jitter = 1 + 0.16 * ridge + 0.075 * chip;
+        position.setXYZ(i, (x + 0.19*y) * jitter, (Math.min(y, 0.80) + 0.12*z) * jitter, z * jitter);
+        const cap = clamp01((y - 0.39 + 0.12*ridge + 0.04*chip) * 4.3);
+        color.copy(stone).multiplyScalar(0.82 + 0.15*ridge + 0.09*chip).lerp(snowCap, cap);
+        color.toArray(colors, i * 3);
+      }
+      geometry.computeVertexNormals();
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      return geometry;
+    }
+
+    function makeWinterTuft() {
+      const random = alpineRandom(507);
+      const vertices = [], faces = [];
+      for (let i = 0; i < 10; i++) {
+        const a = i * Math.PI * 0.76;
+        const x = Math.cos(a), z = Math.sin(a);
+        const height = 0.14 + random() * 0.25;
+        const lean = 0.07 + random() * 0.17;
+        const width = 0.010 + random() * 0.010;
+        const root = 0.015 + random() * 0.065;
+        const k = vertices.length / 3;
+        vertices.push(x * root - z * width, 0, z * root + x * width,
+          x * root + z * width, 0, z * root - x * width,
+          x * (root + lean * 0.37) - z * width * 0.58, height * 0.59, z * (root + lean * 0.37) + x * width * 0.58,
+          x * (root + lean * 0.37) + z * width * 0.58, height * 0.59, z * (root + lean * 0.37) - x * width * 0.58,
+          x * (root + lean), height, z * (root + lean));
+        faces.push(k, k + 1, k + 2, k + 2, k + 1, k + 3, k + 2, k + 3, k + 4);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+      geometry.setIndex(faces);
+      geometry.computeVertexNormals();
+      return geometry;
+    }
+
+    function placeAlpineGroundDetail() {
+      const detail = new THREE.Group();
+      detail.name = "Alpine ground detail";
+      scene.add(detail);
+      const random = alpineRandom(409);
+      const rock = mat(0xffffff, { vertexColors: true, roughness: 0.95, metalness: 0 });
+      const outcrops = [[-28,-17], [28,-21], [-32,-38], [30,-43], [-29,-64], [30,-72], [-34,-105], [27,-113]];
+      for (let variant = 0; variant < 3; variant++) {
+        const rocks = [];
+        outcrops.forEach(function ([gx, gz], index) {
+          for (let j = 0; j < 3; j++) {
+            const x = gx + Math.sign(gx) * random() * 4.0;
+            const z = gz + (random() - 0.5) * 5.2;
+            const size = (j === 0 && index % 3 === variant ? 0.88 : 0.20) + random() * 0.59;
+            rocks.push({ x: x, z: z, y: onTerrain(x, z, snowY(x, z)) - size * 0.17,
+              yaw: random() * Math.PI * 2, size: size, height: size * (0.38 + random() * 0.45) });
+          }
+        });
+        placeAlpineInstances(detail, "Snow-covered rock", makeAlpineRock(variant * 5 + 2), rock, rocks, true);
+      }
+      const shrubs = [[-7,-11], [8,-12], [-14,-17], [12,-19], [-22,-17], [23,-20],
+        [-24,-31], [24,-34], [-26,-56], [25,-60], [-27,-83], [27,-82], [-26,-112], [27,-113]];
+      const grass = mat(0xffffff, { roughness: 1, metalness: 0, side: THREE.DoubleSide });
+      const shrubColors = [new THREE.Color(0x9b8054), new THREE.Color(0x806b47), new THREE.Color(0xa58f64)];
+      const tufts = [];
+      shrubs.forEach(function ([gx, gz]) {
+        for (let j = 0; j < 7; j++) {
+          const x = gx + (random() - 0.5) * 3.1;
+          const z = gz + (random() - 0.5) * 2.9;
+          const size = 0.36 + random() * 0.58;
+          tufts.push({ x: x, z: z, y: onTerrain(x, z, snowY(x, z)) - 0.012, size: size,
+            height: size, yaw: random() * Math.PI * 2, color: shrubColors[j % shrubColors.length] });
+        }
+      });
+      placeAlpineInstances(detail, "Winter tuft", makeWinterTuft(), grass, tufts, false);
+    }
+
     function tryPines() {
-      if (pinesPlaced || !pineTpls[0] || !pineTpls[1] || !pineTpls[2]) return;
+      if (pinesPlaced || !terrainModel || !pineTpls.every(Boolean)) return;
       pinesPlaced = true;
       const root = new THREE.Group();
+      root.name = "Alpine groves";
       scene.add(root);
-      forestSpots().forEach(function (s) {
-        const tree = pineTpls[s.kind].clone(true);
-        tree.position.set(s.x, s.y, s.z);
-        tree.rotation.y = s.yaw;
-        const tint = 0.84 + Math.abs(Math.sin(s.x * 0.21 + s.z * 0.17)) * 0.28;
-        tree.traverse(function (o) {
-          if (!o.isMesh || !o.material || o.material.name !== "M_Pine") return;
-          o.material = o.material.clone();
-          o.material.color.multiplyScalar(tint);
+      const groves = forestGroves();
+      pineTpls.forEach(function (tree, kind) {
+        const batches = [groves.slice(0, 4).flat(), groves.slice(4).flat()]
+          .map(function (spots) { return spots.filter(function (spot) { return spot.kind === kind; }); });
+        tree.updateMatrixWorld(true);
+        tree.traverse(function (part) {
+          if (!part.isMesh || !part.material) return;
+          batches.forEach(function (spots, i) {
+            placeAlpineInstances(root, "Pine " + part.name, part.geometry, part.material, spots, i === 0,
+              part.matrixWorld, part.material.name === "M_Pine");
+          });
         });
-        root.add(tree);
       });
     }
     for (let pi = 0; pi < 3; pi++) {
@@ -1302,9 +1660,8 @@
       model.position.copy(hillShift);
       scene.add(model);
       fallbackPeaks.visible = false;
-      camera.far = 640;
-      camera.updateProjectionMatrix();
-      scene.fog.far = 460;
+      mountainsLoaded = true;
+      updateAlpineDistance();
     });
     // slope_groomed_full.glb and groom_strip.glb are extra snow ribbons.
     // They are not added: the only slope surface is terrain.glb.
@@ -1934,18 +2291,18 @@
     // Тёмная панель из отдельных досок по низу стен: один InstancedMesh.
     function wainscot(runs) {
       const PW = 0.2, H = 0.66, T = 0.028, Y0 = 0.16;
-      const tones = [0x9c6b49, 0xa87650, 0x916243, 0xae7d57, 0x9f6e4b];
+      const tones = [0x8e6245, 0x9a704f, 0x895a3e, 0xa07854, 0x926447];
       let total = 0;
       runs.forEach(function (r) {
         r.len = Math.hypot(r.bx - r.ax, r.bz - r.az);
         r.n = Math.max(1, Math.round(r.len / PW));
         total += r.n;
       });
-      const planks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, H, T), dmat(0xffffff, 0.86), total);
+      const planks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, H, T), shopWood(0xffffff, "y", 0.73), total);
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
       const p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
       const up = new THREE.Vector3(0, 1, 0);
-      const rail = dmat(0x7a4f36, 0.8);
+      const rail = shopWood(0x79543a, "x", 0.77);
       const back = dmat(0x4e3222, 0.9);
       let k = 0;
       runs.forEach(function (r) {
@@ -2032,31 +2389,102 @@
       decor.add(g);
       return g;
     }
-    // Мелочь на полках шлемов: ботинки, очки, термос, коробки воска, шапки.
+    let rentalBootShell = null;
+    function bootShellGeometry() {
+      const profile = [
+        [0.028, 0.014, 0.122, 0.047], [0.041, 0.014, 0.127, 0.047],
+        [0.075, 0.015, 0.112, 0.044], [0.102, -0.012, 0.091, 0.043],
+        [0.134, -0.034, 0.074, 0.041], [0.180, -0.050, 0.059, 0.043],
+        [0.239, -0.056, 0.052, 0.046], [0.271, -0.057, 0.049, 0.045],
+      ];
+      const n = 24;
+      const vertices = [], faces = [];
+      profile.forEach(function ([y, cx, rx, rz], row) {
+        for (let i = 0; i < n; i++) {
+          const a = i * 2 * Math.PI / n;
+          vertices.push(cx + Math.cos(a) * rx, y, Math.sin(a) * rz);
+          if (row === 0) continue;
+          const k = (row - 1) * n + i, next = (row - 1) * n + (i + 1) % n;
+          faces.push(k, k + n, next, next, k + n, next + n);
+        }
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+      geo.setIndex(faces);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
     function shelfBoots(x, y, z, color) {
-      const shell = dmat(color, 0.5);
-      const dark = dmat(0x2c3138, 0.6);
-      const clip = dmat(0xd8dde2, 0.4, { metalness: 0.3 });
+      if (!rentalBootShell) rentalBootShell = bootShellGeometry();
+      const shell = dmat(color, 0.45);
+      const dark = dmat(0x20262d, 0.83);
+      const clip = dmat(0xbcc2c4, 0.39, { metalness: 0.54 });
+      const tread = new THREE.BoxGeometry(0.021, 0.013, 0.094);
+      const latch = new THREE.BoxGeometry(0.034, 0.011, 0.056);
       for (let k = 0; k < 2; k++) {
         const g = new THREE.Group();
         g.position.set(x, y, z + k * 0.125);
         g.rotation.y = (k ? -0.08 : 0.1);
-        prop(new THREE.BoxGeometry(0.27, 0.03, 0.095), dark, 0, 0.015, 0, g);
-        prop(new THREE.BoxGeometry(0.24, 0.09, 0.088), shell, 0, 0.075, 0, g);
-        prop(new THREE.BoxGeometry(0.11, 0.17, 0.086), shell, -0.055, 0.2, 0, g).rotation.z = -0.12;
-        prop(new THREE.BoxGeometry(0.1, 0.035, 0.092), dark, -0.06, 0.295, 0, g).rotation.z = -0.12;
-        prop(new THREE.BoxGeometry(0.02, 0.016, 0.094), clip, 0.03, 0.118, 0, g);
-        prop(new THREE.BoxGeometry(0.02, 0.016, 0.094), clip, -0.03, 0.2, 0, g);
+        prop(new THREE.SphereGeometry(1, 24, 10), dark, 0.012, 0.024, 0, g).scale.set(0.134, 0.026, 0.049);
+        for (let i = 0; i < 7; i++) prop(tread, dark, -0.086 + 0.031*i, 0.012, 0, g).castShadow = false;
+        prop(rentalBootShell, shell, 0, 0, 0, g);
+        prop(new THREE.CylinderGeometry(1, 1, 1, 24), dark, -0.057, 0.267, 0, g).scale.set(0.051, 0.026, 0.047);
+        [[0.072,0.094], [0.021,0.13], [-0.005,0.189], [-0.010,0.238]].forEach(function ([lx, ly]) {
+          const buckle = prop(latch, clip, lx, ly, 0.025, g);
+          buckle.rotation.z = -0.57;
+          buckle.castShadow = false;
+        });
         decor.add(g);
       }
     }
+
+    let rentalLensGeometry = null;
+    function visorGeometry() {
+      const vertices = [], faces = [];
+      const n = 36;
+      for (let row = 0; row <= 5; row++) {
+        const r = (row + 0.07) / 5.07;
+        for (let i = 0; i < n; i++) {
+          const angle = i * 2 * Math.PI / n;
+          const u = Math.cos(angle), v = Math.sin(angle);
+          const z = Math.sign(u) * Math.abs(u) ** 0.72 * r;
+          const y = Math.sign(v) * Math.abs(v) ** 0.82 * r + (1 - Math.abs(z)) * Math.max(0, -v) * 0.18;
+          vertices.push(0.8 - 0.65 * z*z - 0.17 * r*r, y, z);
+          if (row === 0) continue;
+          const j = (row - 1) * n + i, next = (row - 1) * n + (i + 1) % n;
+          faces.push(j, next, j + n, next, next + n, j + n);
+        }
+      }
+      for (let i = 1; i < n - 1; i++) faces.push(0, i, i + 1);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+      geometry.setIndex(faces);
+      geometry.computeVertexNormals();
+      return geometry;
+    }
+
+    function decorateVisor(group, x, y, halfWidth, halfHeight, lensColor) {
+      if (!rentalLensGeometry) rentalLensGeometry = visorGeometry();
+      const cushion = dmat(0x282c32, 0.73, { side: THREE.DoubleSide });
+      prop(rentalLensGeometry, cushion, x - 0.006, y, 0, group).scale.set(0.055, halfHeight * 1.22, halfWidth * 1.11);
+      const optical = new THREE.MeshPhysicalMaterial({
+        color: lensColor, roughness: 0.19, metalness: 0.28, clearcoat: 0.65, clearcoatRoughness: 0.10,
+        envMapIntensity: 0.96, side: THREE.DoubleSide,
+      });
+      const lens = prop(rentalLensGeometry, optical, x, y, 0, group);
+      lens.scale.set(0.059, halfHeight, halfWidth);
+      lens.castShadow = false;
+    }
+
     function shelfGoggles(x, y, z, lensColor, strapColor) {
       const g = new THREE.Group();
       g.position.set(x, y, z);
       g.rotation.y = (drand() - 0.5) * 0.5;
-      prop(new THREE.BoxGeometry(0.1, 0.034, 0.17), dmat(strapColor, 0.8), -0.05, 0.04, 0, g);
-      prop(new THREE.BoxGeometry(0.05, 0.08, 0.185), dmat(0x2c3138, 0.6), 0.02, 0.045, 0, g);
-      prop(new THREE.BoxGeometry(0.02, 0.062, 0.165), dmat(lensColor, 0.12, { metalness: 0.15, envMapIntensity: 1.4 }), 0.045, 0.047, 0, g);
+      const band = prop(new THREE.TorusGeometry(1, 0.12, 7, 36), dmat(strapColor, 0.84), -0.025, 0.035, 0, g);
+      band.rotation.x = -Math.PI / 2;
+      band.scale.set(0.075, 0.083, 0.14);
+      decorateVisor(g, 0.017, 0.047, 0.088, 0.035, lensColor);
       decor.add(g);
     }
     function shelfThermos(x, y, z, color) {
@@ -2098,25 +2526,36 @@
         x, y + 0.085, z);
       core.castShadow = false;
     }
-    // Шлемы из shop.glb — гладкие «яйца». Ремешок, линза очков и гребень
-    // добавлены рядом, сами меши и их имена не тронуты.
     function dressHelmets(model) {
-      const strap = dmat(0x2a2f36, 0.7);
-      const lenses = [0xf0a23c, 0x7cc8e0, 0xe8705c];
+      const strap = dmat(0x2a2f36, 0.81);
+      const shell = new THREE.SphereGeometry(1, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.78);
+      const padding = new THREE.CylinderGeometry(1, 0.87, 1, 32, 1, true);
+      const bands = new THREE.SphereGeometry(1.023, 36, 5, 0, Math.PI * 2, Math.PI * 0.444, Math.PI * 0.080);
+      const vent = new THREE.SphereGeometry(1, 12, 8);
+      const lenses = [0xc77c37, 0x4997b7, 0xb45e52];
       let n = 0;
       model.updateMatrixWorld(true);
       model.traverse(function (o) {
         if (!o.isMesh || !/^rental_helmet/.test(o.name || "")) return;
         const p = o.getWorldPosition(new THREE.Vector3());
         const sx = o.scale.x, sy = o.scale.y, sz = o.scale.z;
-        const band = prop(new THREE.CylinderGeometry(0.965, 1.012, 1, 16, 1, true), strap, p.x, p.y + sy * 0.14, p.z);
-        band.scale.set(sx, sy * 0.34, sz);
+        o.geometry = shell;
+        o.material = o.material.clone();
+        o.material.roughness = 0.36;
+        const liner = prop(padding, strap, p.x, p.y - sy * 0.77, p.z);
+        liner.scale.set(sx * 0.69, sy * 0.25, sz * 0.69);
+        const band = prop(bands, strap, p.x, p.y, p.z);
+        band.scale.set(sx, sy, sz);
         band.castShadow = false;
-        prop(new THREE.BoxGeometry(0.03, sy * 0.46, sz * 1.02), strap, p.x + sx * 0.955, p.y + sy * 0.14, p.z).castShadow = false;
-        prop(new THREE.BoxGeometry(0.03, sy * 0.34, sz * 0.9),
-          dmat(lenses[n % lenses.length], 0.12, { metalness: 0.15, envMapIntensity: 1.4 }),
-          p.x + sx * 0.985, p.y + sy * 0.14, p.z).castShadow = false;
-        prop(new THREE.BoxGeometry(sx * 1.15, 0.014, 0.035), strap, p.x - sx * 0.05, p.y + sy * 0.985, p.z).castShadow = false;
+        const g = new THREE.Group();
+        g.position.copy(p);
+        decor.add(g);
+        decorateVisor(g, sx * 0.94, sy * 0.05, sz * 0.47, sy * 0.26, lenses[n % lenses.length]);
+        for (let i = -1; i <= 1; i++) {
+          const slot = prop(vent, strap, -sx * 0.16, sy * (0.97 - Math.abs(i) * 0.035), sz * i * 0.24, g);
+          slot.scale.set(sx * 0.24, sy * 0.045, sz * 0.065);
+          slot.castShadow = false;
+        }
         n++;
       });
     }
@@ -2219,22 +2658,22 @@
       // Лампы — туда, где у модели висят лампочки (мир: ±2, 2.3, 2.4).
       lampA.position.set(-2, 2.14, 2.4);
       lampB.position.set(2, 2.14, 2.4);
-      halo(-2, 2.28, 2.4, 0.95);
-      halo(2, 2.28, 2.4, 0.95);
+      halo(-2, 2.28, 2.4, 0.62);
+      halo(2, 2.28, 2.4, 0.62);
       model.traverse(function (o) {
         if (!o.isMesh || !o.material || o.material.name !== "M_LampWarm") return;
         if (/^lamp_bulb/.test(o.name || "")) {
           o.material = o.material.clone();
-          o.material.emissiveIntensity = 2.4;
+          o.material.emissiveIntensity = 1.65;
           o.castShadow = false;
         }
       });
 
       // Мягкий верхний свет с тенью: один прожектор под потолком вместо
       // ровной заливки. Тени от стойки, стола, стеллажей и гостей.
-      const key = warmLight(new THREE.SpotLight(0xffe9cf, 22, 11, 1.32, 0.85, 1.35), 22, 0.78);
-      key.position.set(0, 3.0, 3.5);
-      key.target.position.set(0, 0, 3.3);
+      const key = warmLight(new THREE.SpotLight(0xffd3a3, 27, 7, 1.06, 0.85, 1.65), 27, 0.77);
+      key.position.set(0.35, 2.91, 2.85);
+      key.target.position.set(0.1, 0.62, 1.65);
       key.castShadow = true;
       key.shadow.mapSize.set(1024, 1024);
       key.shadow.camera.near = 0.3;
@@ -2243,17 +2682,20 @@
       key.shadow.normalBias = 0.03;
       key.shadow.radius = 5;
       scene.add(key, key.target);
+      const snowBounce = new THREE.PointLight(0xb9d5f7, 3.8, 4.2, 2);
+      snowBounce.position.set(1.75, 1.44, 0.29);
+      scene.add(snowBounce);
 
       // Пол, потолок, балки.
       const floorTex = tiled(canvasTex(512, 512, function (g, w, h) {
-        paintPlanks(g, w, h, 8, ["#8a5d42", "#936649", "#825539", "#9a6c4d", "#8d6044"], "rgba(48,26,14,0.55)");
+        paintPlanks(g, w, h, 8, ["#8d694f", "#9b775b", "#87634b", "#a27c5f", "#947056"], "rgba(52,33,24,0.50)");
       }), 4, 3);
-      prop(new THREE.BoxGeometry(7.8, 0.012, 5.8), dmat(0xffffff, 0.8, { map: floorTex }), 0, 0.165, 3.0).castShadow = false;
+      prop(new THREE.BoxGeometry(7.8, 0.012, 5.8), shopWood(0xffffff, "x", 0.72, { map: floorTex }), 0, 0.165, 3.0).castShadow = false;
       const ceilTex = tiled(canvasTex(512, 512, function (g, w, h) {
         paintPlanks(g, w, h, 8, ["#dcb88c", "#e3c196", "#d5ae80", "#e0bc8e"], "rgba(120,80,45,0.4)");
       }), 4, 3);
-      prop(new THREE.BoxGeometry(7.8, 0.02, 5.8), dmat(0xffffff, 0.9, { map: ceilTex }), 0, 3.088, 3.0).castShadow = false;
-      const beamMat = dmat(0x74492f, 0.85);
+      prop(new THREE.BoxGeometry(7.8, 0.02, 5.8), shopWood(0xffffff, "x", 0.84, { map: ceilTex }), 0, 3.088, 3.0).castShadow = false;
+      const beamMat = shopWood(0x6f4b37, "z", 0.78);
       [-3, -1, 1, 3].forEach(function (bx) {
         prop(new THREE.BoxGeometry(0.15, 0.17, 5.8), beamMat, bx, 2.995, 3.0).castShadow = false;
       });
@@ -2358,9 +2800,7 @@
         if (o.name === "counter" || o.name === "counter_top") {
           const prev = Array.isArray(o.material) ? o.material[0] : o.material;
           const color = prev && prev.color ? prev.color.clone() : new THREE.Color(0x8b5a32);
-          o.material = new THREE.MeshStandardMaterial({
-            color: color,
-            roughness: 0.78,
+          o.material = shopWood(color, "x", 0.66, {
             metalness: 0,
             side: THREE.DoubleSide,
             transparent: false,
@@ -2374,16 +2814,12 @@
       // Столешница — самая крупная поверхность перед глазами: вместо ровной
       // оранжевой плиты — светлые доски (та же геометрия и место).
       const lidTex = tiled(canvasTex(512, 256, function (g, w, h) {
-        paintPlanks(g, w, h, 4, ["#d39a62", "#dba56c", "#cc925b", "#d7a067"], "rgba(96,56,28,0.5)");
+        paintPlanks(g, w, h, 4, ["#be9a72", "#c8a47c", "#b78f67", "#c39c73"], "rgba(77,51,32,0.47)");
       }), 2, 1);
       const counterLid = new THREE.Mesh(
         new THREE.BoxGeometry(4.82, 0.08, 0.98),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
+        shopWood(0xffffff, "x", 0.49, {
           map: lidTex,
-          roughness: 0.7,
-          metalness: 0,
-          envMapIntensity: INDOOR_ENV,
           side: THREE.DoubleSide,
         })
       );
@@ -2391,6 +2827,17 @@
       counterLid.castShadow = true;
       counterLid.receiveShadow = true;
       model.add(counterLid);
+      const edgeWood = shopWood(0x956947, "x", 0.59);
+      for (const z of [-1.679, -0.721]) {
+        prop(new THREE.BoxGeometry(4.79, 0.022, 0.026), edgeWood, 0, 1.167, z, model);
+      }
+      const faceWood = shopWood(0xa4724e, "y", 0.72);
+      for (let i = 0; i < 17; i++) {
+        prop(new THREE.BoxGeometry(0.253, 0.73, 0.026), faceWood, (i - 8) * 0.264, 0.61, -1.608, model);
+      }
+      const counterRail = shopWood(0x775035, "x", 0.67);
+      prop(new THREE.BoxGeometry(4.54, 0.062, 0.051), counterRail, 0, 0.27, -1.624, model);
+      prop(new THREE.BoxGeometry(4.54, 0.044, 0.055), counterRail, 0, 0.968, -1.627, model);
       scene.add(model);
       fallbackShop.visible = false;
       mountHallDoors(model);
@@ -2513,21 +2960,25 @@
         new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
       );
     }
-    // Табличка на правом стекле витрины. С улицы (−Z) читается настоящее
-    // состояние, из зала — оборот: открыли прокат, на улице «Открыто»,
-    // внутри видно «Закрыто».
-    let closedLabel = "Закрыто|Открыто";
-    const closedSign = new THREE.Group();
-    closedSign.position.set(2.15, 1.55, 0);
+    // Улица читает табличку на витрине, кассир управляет тем же знаком со стойки.
     const streetFace = labelPlane("Закрыто", 0.62, 0.26, "#8a2e2e", "#fff6ea");
-    streetFace.position.z = -0.05;
+    streetFace.position.set(2.15, 1.55, -0.055);
     streetFace.rotation.y = Math.PI;
-    const insideFace = labelPlane("Открыто", 0.62, 0.26, "#2f6a3a", "#fff6ea");
-    insideFace.position.z = 0.05;
-    closedSign.add(streetFace);
-    closedSign.add(insideFace);
-    closedSign.userData.kind = "closedSign";
-    scene.add(closedSign);
+    const insideFace = streetFace.clone();
+    insideFace.position.set(1.59, 1.43, 2.19);
+    insideFace.rotation.set(0, 0, 0);
+    const closedSignMaterial = streetFace.material;
+    const openFace = labelPlane("Открыто", 0.62, 0.26, "#2f6a3a", "#fff6ea");
+    const openSignMaterial = openFace.material;
+    openFace.geometry.dispose();
+    streetFace.userData.kind = insideFace.userData.kind = "closedSign";
+    const signStand = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.31, 0.075), dmat(0x563928, 0.72));
+    signStand.position.set(1.59, 1.39, 2.142);
+    signStand.userData.kind = "closedSign";
+    const signFoot = new THREE.Mesh(new THREE.BoxGeometry(0.69, 0.03, 0.14), dmat(0x483126, 0.77));
+    signFoot.position.set(1.59, 1.229, 2.14);
+    signFoot.userData.kind = "closedSign";
+    scene.add(streetFace, insideFace, signStand, signFoot);
     // Текстуры из assets/ui (банкнота-«звезда», скипасс) — грузятся асинхронно.
     const uiTexLoader = new THREE.TextureLoader();
     function loadUiTex(url) {
@@ -2540,7 +2991,7 @@
     // Прилавок shop.glb: мир z ≈ 1.4…2.2, верх ≈ 1.12.
     (function makePassBox() {
       const g = new THREE.Group();
-      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.2), mat(0xc4a574, { roughness: 0.72 }));
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.2), shopWood(0x9b6946, "x", 0.74));
       tray.position.y = 0.045;
       g.add(tray);
       const passTexLocal = loadUiTex("assets/ui/skipass.png");
@@ -2555,7 +3006,7 @@
         const card = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.008, 0.15), mats);
         if (top) {
           card.position.set(0, 0.2, 0.04);
-          card.rotation.x = -1.15;
+          card.rotation.set(-1.15, Math.PI, 0);
         } else {
           card.position.set(0, 0.1 + i * 0.009, 0);
           card.rotation.z = (i - 2.5) * 0.035;
@@ -2565,7 +3016,7 @@
       const lip = labelPlane("СКИПАС", 0.28, 0.07, "#2f6fad", "#fff6ea");
       lip.position.set(0, 0.16, 0.12);
       g.add(lip);
-      g.position.set(0.95, 1.3, 2.12);
+      g.position.set(0.95, 1.19, 2.12);
       g.userData.kind = "pass";
       scene.add(g);
     })();
@@ -2582,22 +3033,11 @@
         b.rotation.y = (i - 1.5) * 0.22;
         tillPay.add(b);
       }
-      tillPay.position.set(0.15, 1.124, 1.9);
+      tillPay.position.set(0.15, 1.193, 1.9);
     })();
     function paintClosed(open) {
-      const streetText = open ? "Открыто" : "Закрыто";
-      const insideText = open ? "Закрыто" : "Открыто";
-      const key = streetText + "|" + insideText;
-      if (closedLabel === key) return;
-      const street = labelPlane(streetText, 0.62, 0.26, open ? "#2f6a3a" : "#8a2e2e", "#fff6ea");
-      const inside = labelPlane(insideText, 0.62, 0.26, open ? "#8a2e2e" : "#2f6a3a", "#fff6ea");
-      streetFace.material.map = street.material.map;
-      insideFace.material.map = inside.material.map;
-      streetFace.material.needsUpdate = true;
-      insideFace.material.needsUpdate = true;
-      street.geometry.dispose();
-      inside.geometry.dispose();
-      closedLabel = key;
+      const material = open ? openSignMaterial : closedSignMaterial;
+      streetFace.material = insideFace.material = material;
     }
     function makeStockCounter() {
       const c = document.createElement("canvas");
@@ -2617,11 +3057,18 @@
         current = text;
         const g = c.getContext("2d");
         g.clearRect(0, 0, c.width, c.height);
-        g.fillStyle = "#fff4d6";
-        g.font = "700 84px Arial, sans-serif";
+        g.fillStyle = "#292b2a";
+        g.strokeStyle = "#ae936b";
+        g.lineWidth = 4;
+        g.beginPath();
+        g.roundRect(63, 22, 130, 84, 14);
+        g.fill();
+        g.stroke();
+        g.fillStyle = "#f7ebd7";
+        g.font = "650 65px Segoe UI, sans-serif";
         g.textAlign = "center";
         g.textBaseline = "middle";
-        g.fillText(text, 128, 68);
+        g.fillText(text, 128, 65);
         tex.needsUpdate = true;
       };
       mesh.userData.setText("—");
@@ -2634,18 +3081,19 @@
       c.height = 128;
       const g = c.getContext("2d");
       g.clearRect(0, 0, c.width, c.height);
-      let size = 78;
+      let size = 69;
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.font = "700 " + size + "px Arial, sans-serif";
-      while (size > 34 && g.measureText(text).width > 490) {
+      while (size > 34 && g.measureText(text).width > 461) {
         size -= 4;
         g.font = "700 " + size + "px Arial, sans-serif";
       }
-      g.lineWidth = 14;
-      g.strokeStyle = "rgba(255, 246, 234, 0.94)";
-      g.strokeText(text, 256, 66);
-      g.fillStyle = "#3a2414";
+      g.fillStyle = "#3b3029";
+      g.beginPath();
+      g.roundRect(8, 13, 496, 101, 16);
+      g.fill();
+      g.fillStyle = "#f5ead9";
       g.fillText(text, 256, 66);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -2684,6 +3132,51 @@
         model.add(tag);
       }
     }
+
+    function dressRentalRack(model, isBoard) {
+      const hardware = dmat(0x353836, 0.56, { metalness: 0.42 });
+      const brass = dmat(0xa68a59, 0.52, { metalness: 0.58 });
+      const rubber = dmat(0x2d2e2a, 0.91);
+      const plate = new THREE.BoxGeometry(0.045, 0.114, 0.017);
+      const bolt = new THREE.CylinderGeometry(0.009, 0.009, 0.008, 8);
+      bolt.rotateX(Math.PI / 2);
+      const depth = isBoard ? 0.250 : 0.225;
+      for (let i = 0; i < 6; i++) {
+        const x = (i - 2.5) * 0.4;
+        for (const y of [0.27, 1.06]) {
+          prop(plate, hardware, x, y, depth + 0.008, model);
+          prop(bolt, brass, x, y - 0.033, depth + 0.019, model).castShadow = false;
+          prop(bolt, brass, x, y + 0.033, depth + 0.019, model).castShadow = false;
+        }
+      }
+      const matGeometry = new THREE.BoxGeometry(0.323, 0.012, depth * 1.46);
+      for (let i = 0; i < 5; i++) {
+        prop(matGeometry, rubber, (i - 2) * 0.4, 0.124, 0.033, model);
+      }
+      for (const x of [-1.06, 1.06]) {
+        for (const y of [1.665, 2.088]) {
+          prop(bolt, brass, x, y, 0.083, model).castShadow = false;
+        }
+      }
+      const integration = new THREE.Group();
+      integration.position.set(0, 2.18, 0.15);
+      model.add(integration);
+      const armGeo = new THREE.BoxGeometry(0.026, 0.030, 0.12);
+      for (const x of [-0.49, 0.49]) {
+        prop(armGeo, hardware, x, 0, -0.044, integration);
+      }
+      prop(new THREE.BoxGeometry(1.11, 0.038, 0.067), hardware, 0, 0, 0.02, integration);
+      const strip = prop(
+        new THREE.BoxGeometry(1.02, 0.010, 0.055),
+        new THREE.MeshStandardMaterial({ color: 0xffe2b5, emissive: 0xffc687, emissiveIntensity: 0.8, roughness: 0.62 }),
+        0, -0.02, 0.02, integration
+      );
+      strip.castShadow = false;
+      const wash = warmLight(new THREE.SpotLight(0xffd8ac, 4.8, 3.0, 0.89, 0.79, 1.65), 4.8, 0.78);
+      wash.position.set(0, -0.035, 0.065);
+      wash.target.position.set(0, -1.32, -0.19);
+      integration.add(wash, wash.target);
+    }
     function updateRackStock(model, values) {
       if (!model || !model.userData.stockLabels) return null;
       const counts = stockCounts(values);
@@ -2703,6 +3196,7 @@
       showRackGear(model, 0);
       fallbackRacks.visible = false;
       mountRackSigns(model, "Лыжи", ["Учебные", "Трассовые", "Спортивные"]);
+      dressRentalRack(model, false);
       rackPanel.visible = false;
     });
     loadResort("snowboard_rack.glb", function (model) {
@@ -2714,14 +3208,12 @@
       boardRackModel = model;
       showRackGear(model, 0);
       mountRackSigns(model, "Сноуборды", ["Учебный", "Трассовый", "Спортивный"]);
+      dressRentalRack(model, true);
       boardPanel.visible = false;
     });
     loadResort("order_table.glb", function (model) {
       if (!model) return;
-      const wood = new THREE.MeshStandardMaterial({
-        color: 0x6b3a22,
-        roughness: 0.72,
-        metalness: 0,
+      const wood = shopWood(0x6b3a22, "x", 0.72, {
         side: THREE.DoubleSide,
         transparent: false,
         opacity: 1,
@@ -2734,6 +3226,7 @@
         const color = src && src.color ? src.color.clone() : wood.color.clone();
         o.material = wood.clone();
         o.material.color.copy(color);
+        shadeShopWood(o.material, /leg/.test(o.name) ? "y" : "x");
         o.castShadow = true;
         o.receiveShadow = true;
         // The exported top faces the wrong way, so from above the hall
@@ -2744,6 +3237,7 @@
         new THREE.BoxGeometry(1.14, 0.18, 0.76),
         wood.clone()
       );
+      shadeShopWood(slab.material, "x");
       slab.material.color.set(0x8b5a32);
       slab.position.y = 0.8;
       slab.castShadow = true;
@@ -2831,9 +3325,21 @@
       const h = box.max.y - Math.min(0, box.min.y);
       if (h > 0.05) model.scale.setScalar(1.75 / h);
       characterTpl = model;
+      setupReturnFigure(model);
       while (guest.children.length) guest.remove(guest.children[0]);
       const fig = model.clone(true);
-      guest.add(fig);
+      standardGuest = fig;
+      clubGuest = model.clone(true);
+      tintNamedMaterials(clubGuest, { M_Suit: 0x7d4288, M_Helmet: 0xffc284 });
+      guest.add(standardGuest, clubGuest);
+      [0x734b90, 0x397d65, 0x284e8c].forEach(function (color, i) {
+        const visitor = model.clone(true);
+        tintNamedMaterials(visitor, { M_Suit: color });
+        visitor.position.set(-0.94 - i * 0.82, 0, 0.50 + i * 0.14);
+        visitor.rotation.y = 0.36;
+        visitor.visible = false;
+        waitingGuests.add(visitor);
+      });
       // Модель снимает всё с группы гостя, в том числе табличку заказа.
       guestLabel.position.y = 2.35;
       guest.add(guestLabel);
@@ -2942,6 +3448,9 @@
       syncRiders(opts.rentals || [], opts.rideWidth);
       syncStrips(Array.isArray(opts.strips) ? opts.strips : []);
       syncGuide(opts.phase === "groom" ? opts.guide : null);
+      waitingGuests.children.forEach(function (visitor, i) {
+        visitor.visible = opts.phase === "open" && opts.queue > i + 1;
+      });
       if (opts.phase === "open" && opts.queue > 0) {
         if (guestWalk.id !== opts.guestId) {
           guestWalk.id = opts.guestId || 0;
@@ -2953,6 +3462,8 @@
         guest.position.set(0, 0, doorZ + (tillZ - doorZ) * guestWalk.t);
         guest.rotation.y = 0;
         guest.visible = true;
+        if (standardGuest) standardGuest.visible = !opts.clubGuest;
+        if (clubGuest) clubGuest.visible = !!opts.clubGuest;
         guestLabel.visible = !!opts.guestNeed;
         guestLabel.userData.setLines(opts.guestNeed || "");
         guestLabel.lookAt(camera.position);
@@ -2962,22 +3473,33 @@
         guestLabel.visible = false;
       }
       if (opts.returnNeed) {
-        if (returnWalk.id !== opts.returnToken) {
-          returnWalk.id = opts.returnToken || 0;
+        const item = opts.returning || {};
+        const token = item.token || opts.returnToken || item.id || 0;
+        if (returnWalk.token !== token) {
+          returnWalk.token = token;
           returnWalk.t = 0;
         }
-        returnWalk.t = Math.min(1, returnWalk.t + 0.016 / 1.6);
+        returnWalk.t = Math.min(1, returnWalk.t + dt / 1.25);
+        const t = returnWalk.t;
+        const eased = t * t * (3 - 2 * t);
         // Стойка занимает z 1.28–2.32. Гость с возвратом остаётся перед ней,
         // справа от очереди, и не заходит в столешницу.
-        returner.position.set(1.55, 0, 0.18 + (0.62 - 0.18) * returnWalk.t);
-        returner.rotation.y = 0.15;
+        returner.position.set(0.83 + 1.53 * eased, 0, 0.18 + 0.48 * eased);
+        returner.rotation.y = 0.9 - 0.85 * eased;
+        if (animateReturner) animateReturner(t);
+        const gear = returnKit(item);
+        if (returnWalk.gear !== gear) {
+          if (returnWalk.gear) returner.remove(returnWalk.gear);
+          returnWalk.gear = gear;
+          returner.add(gear);
+        }
         returner.visible = true;
         returnLabel.visible = true;
         returnLabel.userData.setLines(opts.returnNeed);
         returnLabel.lookAt(camera.position);
       } else {
         returner.visible = false;
-        returnWalk.t = 1;
+        returnWalk.token = null;
       }
       tillPay.visible = (opts.till | 0) > 0;
       if (loosePass) loosePass.visible = !(opts.hands && opts.hands.kind === "pass");
@@ -3124,11 +3646,6 @@
         }
         pos.needsUpdate = true;
       }
-      // Clouds drift slowly across the ridge.
-      clouds.children.forEach(function (c, i) {
-        c.position.x += 0.006 + i * 0.002;
-        if (c.position.x > 34) c.position.x = -34;
-      });
       // На старте — шайба. Кресла появляются с opts.lift >= 2;
       // без поля уровня безопасный вид — шайба, как в SYNC.md.
       const liftOn = opts.liftRunning === true;
@@ -3184,6 +3701,7 @@
       if (groomStripModel) groomStripModel.visible = false;
       if (glowModel) glowModel.visible = false;
       renderer.render(scene, camera);
+      gazeDirty = true;
     }
 
     function kindOf(object) {
@@ -3234,13 +3752,20 @@
       return null;
     }
     function pick(clientX, clientY) { return pickAt(false, clientX, clientY); }
-    function gaze() { return pickAt(true); }
+    function gaze() {
+      if (gazeDirty) {
+        lastGaze = pickAt(true);
+        gazeDirty = false;
+      }
+      return lastGaze;
+    }
 
     function resize(cssW, cssH) {
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       renderer.setSize(cssW, cssH, false);
       camera.aspect = cssW / Math.max(1, cssH);
       camera.updateProjectionMatrix();
+      gazeDirty = true;
     }
 
     function addBox(x, y, z, w, h, d, material, shadow) {
@@ -3735,35 +4260,23 @@
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+      const flake = document.createElement("canvas");
+      flake.width = flake.height = 32;
+      const ctx = flake.getContext("2d");
+      const shape = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+      shape.addColorStop(0, "rgba(255,255,255,0.96)");
+      shape.addColorStop(0.36, "rgba(255,255,255,0.78)");
+      shape.addColorStop(0.68, "rgba(255,255,255,0.20)");
+      shape.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = shape;
+      ctx.fillRect(0, 0, 32, 32);
+      const flakeMap = new THREE.CanvasTexture(flake);
       const pts = new THREE.Points(
         geo,
-        new THREE.PointsMaterial({ color: 0xffffff, size: 0.045, transparent: true, opacity: 0.85, depthWrite: false })
+        new THREE.PointsMaterial({ color: 0xffffff, size: 0.052, map: flakeMap,
+          transparent: true, opacity: 0.85, depthWrite: false })
       );
       return pts;
-    }
-
-    function cloudBank() {
-      const g = new THREE.Group();
-      // Плотные облака: полупрозрачные шары просвечивали друг сквозь друга.
-      const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
-      const spots = [
-        [-14, 9.5, -34, 3.2],
-        [4, 10.5, -42, 4.1],
-        [18, 8.8, -30, 2.6],
-        [-4, 11, -48, 4.8],
-      ];
-      spots.forEach(function (s) {
-        const puff = new THREE.Group();
-        for (let i = 0; i < 3; i++) {
-          const b = new THREE.Mesh(new THREE.SphereGeometry(s[3] * (0.55 + i * 0.2), 12, 8), cloudMat);
-          b.scale.y = 0.38;
-          b.position.set(i * s[3] * 0.55 - s[3] * 0.5, (i % 2) * 0.3, 0);
-          puff.add(b);
-        }
-        puff.position.set(s[0], s[1], s[2]);
-        g.add(puff);
-      });
-      return g;
     }
 
     // Snowboard: one wide deck, both ends upturned, two bindings.

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Let it Snow</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%231a2233' width='16' height='16'/%3E%3Cpath stroke='%23e8f2fb' stroke-width='1' d='M8 2v12M3 5l10 6M3 11l10-6'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css?v=20261202all4" />
+  <link rel="stylesheet" href="style.css?v=20261208season" />
 </head>
 <body>
   <div class="app">
@@ -56,14 +56,20 @@
           <p class="letter-key">E — сложить письмо</p>
         </article>
       </div>
-      <div id="brief" hidden>
-        <p id="brief-msg"></p>
-        <ol id="brief-steps"></ol>
-        <p id="brief-actions" class="prompt-keys">H — скрыть · Enter — шаг</p>
-      </div>
-      <div id="banner" hidden>
-        <p id="banner-text"></p>
-      </div>
+      <aside id="brief" aria-labelledby="brief-title" hidden>
+        <div class="brief-header">
+          <span id="brief-category">Обучение</span>
+          <span id="brief-progress" hidden></span>
+        </div>
+        <div class="brief-copy" aria-live="polite">
+          <h2 id="brief-title"></h2>
+          <p id="brief-msg"></p>
+        </div>
+        <div class="brief-keys">
+          <span><kbd>H</kbd> Скрыть</span>
+          <span id="brief-next-key" hidden><kbd>Enter</kbd> Действие</span>
+        </div>
+      </aside>
       <p id="computer-prompt" class="prompt-keys" hidden>Нажмите F, чтобы открыть</p>
       <p id="door-prompt" class="prompt-keys" hidden>Нажмите E, чтобы открыть двери.</p>
       <p id="lift-prompt" class="prompt-keys" hidden></p>
@@ -174,7 +180,7 @@
       </label>
       <ul class="key-list">
         <li>W A S D — ход, на снегоходе газ и поворот</li>
-        <li>Мышь — взгляд вокруг игрока и вокруг снегохода</li>
+        <li>Клик по сцене — захват мыши. Можно зажать правую кнопку и тянуть.</li>
         <li>Стрелки — на снегоходе газ и поворот</li>
         <li>E — двери и снегоход</li>
         <li>F — взять, бросить, отдать и поставить; ковш, открыть и запустить</li>
@@ -225,11 +231,26 @@
     <div id="tablet-body"></div>
   </div>
 
+  <dialog id="shift-report" aria-labelledby="shift-title">
+    <h2 id="shift-title"></h2>
+    <dl class="shift-stats">
+      <div><dt>Обслужено гостей</dt><dd id="shift-sales"></dd></div>
+      <div><dt>Выручка за смену</dt><dd id="shift-revenue"></dd></div>
+      <div><dt>Возвраты снаряжения</dt><dd id="shift-returns"></dd></div>
+      <div><dt>В кассе</dt><dd id="shift-cash"></dd></div>
+    </dl>
+    <p id="shift-tip"></p>
+    <div class="shift-actions">
+      <button type="button" class="primary" id="shift-sleep" autofocus>Начать новое утро</button>
+      <button type="button" id="shift-stay">Остаться в прокате</button>
+    </div>
+  </dialog>
+
   <script src="vendor/three.min.js"></script>
   <script src="vendor/GLTFLoader.js"></script>
-  <script src="balance.js?v=20261202h"></script>
-  <script src="world3d.js?v=20261202play"></script>
-  <script src="audio.js?v=20261202vista1"></script>
-  <script src="game.js?v=20261202box5"></script>
+  <script src="balance.js?v=20261208season"></script>
+  <script src="world3d.js?v=20261208season"></script>
+  <script src="audio.js?v=20261208shift"></script>
+  <script src="game.js?v=20261208season"></script>
 </body>
 </html>
