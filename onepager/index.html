@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Let It Snow — ванпейджер</title>
   <style>
     @page { size: A4; margin: 0; }
@@ -70,6 +71,7 @@
     .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
     .nums strong { display: block; font-size: 22px; line-height: 1.1; }
     .nums span { display: block; font-size: 8.5px; color: #5A7184; line-height: 1.35; }
+    .calculation { margin: 8px 0 0; color: #33475C; font-size: 9px; line-height: 1.45; }
     table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 8.6px; color: #33475C; }
     th { background: #1B2A38; color: #fff; text-align: left; font-weight: 700; padding: 5px 6px; }
     td { padding: 5px 6px; border-bottom: 1px solid #D8E1E8; vertical-align: middle; }
@@ -82,6 +84,23 @@
       border-top: 1px solid #D8E1E8; color: #5A7184; font-size: 8.5px; line-height: 1.45;
     }
     footer p { margin: 0; }
+    @media screen and (max-width: 793px) {
+      .sheet { width: 100%; height: auto; min-height: 100vh; margin: 0; }
+      footer { margin-top: 20px; }
+    }
+    @media screen and (max-width: 560px) {
+      header, .play, .hero figcaption { padding-inline: 20px; }
+      h1 { font-size: clamp(26px, 7vw, 42px); }
+      .mvp, .shots, .cols, footer { margin-inline: 20px; }
+      .shots, .cols { grid-template-columns: 1fr; gap: 16px; }
+      .shots img { height: auto; aspect-ratio: 16 / 9; }
+      .mech p, .side p, .mvp p, .calculation { font-size: 12px; }
+      .shots figcaption, .nums span, table { font-size: 11px; }
+    }
+    @media print {
+      .sheet { width: 210mm; height: 297mm; margin: 0; box-shadow: none; }
+      * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    }
   </style>
 </head>
 <body>
@@ -96,18 +115,18 @@
     </header>
     <a class="play" href="https://dimasova04.github.io/letitsnow/">Игра открывается по ссылке: <span>dimasova04.github.io/letitsnow</span></a>
     <figure class="hero">
-      <img src="media/hero_slope.jpg" alt="Склон Горки и линия стартового подъёмника на рассвете">
-      <figcaption>Склон «Горки» и стартовый подъёмник на рассвете. Рендер сцены из Blender, из неё же выгружены модели для игры</figcaption>
+      <img src="media/resort-current.jpg" alt="Склон Горки и линия стартового подъёмника на рассвете">
+      <figcaption>Склон «Горки» и стартовый подъёмник на рассвете. Рендер актуальной сцены Blender.</figcaption>
     </figure>
     <div class="mvp"><i></i><p>Это <b>играбельный MVP</b> в браузере: стартовое меню, утро на склоне, 10 минут кассы и ночь. Ссылка выше открывается у кого угодно, её можно ставить в резюме. <b>Дальше — анимации и полировка моделей.</b></p></div>
     <div class="shots">
       <figure>
-        <img src="media/slope_ingame.jpg" alt="Склон и нижняя станция подъёмника в игре">
-        <figcaption>Кадр из игры: склон «Горки» и нижняя станция подъёмника. Каждое утро склон нужно раскатать.</figcaption>
+        <img src="media/groomer-current.jpg" alt="Снегоход с отвалом у базы курорта">
+        <figcaption>Стартовый снегоход с отвалом. На нём игрок готовит склон перед открытием проката.</figcaption>
       </figure>
       <figure>
-        <img src="media/rack_counters.jpg" alt="Стойка с лыжами в прокате">
-        <figcaption>Стойка с лыжами в прокате. Над каждой ячейкой написано, сколько пар в ней стоит.</figcaption>
+        <img src="media/rental-current.jpg" alt="Стойки с экипировкой и прилавок в прокате">
+        <figcaption>Зал проката с экипировкой и прилавком. Здесь игрок выдаёт инвентарь и принимает возвраты.</figcaption>
       </figure>
       <figure>
         <img src="media/lift_platter.jpg" alt="Шайба у таблички Старт">
@@ -138,6 +157,8 @@
           <div><strong>10 мин</strong><span>длится один открытый день</span></div>
           <div><strong>20 сек</strong><span>аренда: два подъёма и два спуска, потом возврат пары</span></div>
         </div>
+        <p class="calculation"><b>Темп прогрессии.</b> Первые 3 смены × 10 минут = 30 минут открытого проката. Утренняя подготовка склона занимает дополнительное время.</p>
+        <p class="calculation"><b>Стартовый бюджет.</b> 1 000 ★ за первую раскатку − 100 ★ за ремонт подъёмника = 900 ★ до первых продаж.</p>
       </section>
     </div>
     <div class="cols">
