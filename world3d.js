@@ -1496,7 +1496,10 @@
       model.updateMatrixWorld(true);
       fallbackPeaks.visible = false;
       updateAlpineDistance();
+      buildRearValley();
+      dressGarageYard();
       placeAlpineGroundDetail();
+      dressResortExterior();
       tryPines();
     });
 
@@ -1532,6 +1535,142 @@
       parent.add(batch);
     }
 
+    function valleyRoadCenter(z) {
+      return -15 + 13 * Math.sin((z - 10) * 0.029) - (z - 10) * 0.19;
+    }
+
+    function valleyHeight(x, z) {
+      const rise = THREE.MathUtils.smoothstep(z, 12, 72);
+      const shoulder = THREE.MathUtils.smoothstep(Math.abs(x - valleyRoadCenter(z)), 3, 32);
+      const hills = 5 + 2.4 * Math.sin(x * 0.062 + z * 0.075) + 1.5 * Math.cos(x * 0.105 - z * 0.042);
+      return -0.77 + rise * (1.3 + shoulder * hills);
+    }
+
+    function placeResortProp(file, spots) {
+      loadResort("props/" + file + ".glb", function (template) {
+        if (!template) return;
+        spots.forEach(function ([x, z, yaw, scale = 1, shelfY]) {
+          const y = shelfY ?? (z > 10 ? valleyHeight(x, z) : onTerrain(x, z, snowY(x, z)));
+          const model = template.clone(true);
+          model.position.set(x, y, z);
+          model.rotation.y = yaw;
+          model.scale.setScalar(scale);
+          model.traverse(function (part) {
+            if (part.isMesh) part.raycast = NO_RAY;
+          });
+          scene.add(model);
+        });
+      });
+    }
+
+    function dressResortExterior() {
+      placeResortProp("snow-cannon", [[-25.8, -23.5, 0.48], [25.9, -47.5, -0.65]]);
+      placeResortProp("slalom-gate", [[27.7, -34.8, -0.12, 0.85]]);
+      placeResortProp("rescue-toboggan", [[-19.2, 2.5, 0.24]]);
+      placeResortProp("metal-tool-chest", [[-17.5, 4.4, Math.PI - 0.3]]);
+
+      placeResortProp("kenney-bench", [[11.3, 2.7, -0.15, 1.22]]);
+      placeResortProp("kenney-bench-short", [[13.4, 3.2, -0.27, 1.07]]);
+      placeResortProp("kenney-sled", [[12.8, 4.25, 0.6]]);
+      placeResortProp("kenney-snow-pile", [[11.9, 4.8, 1, 1.3], [14.5, 4.25, -0.4, 1.65], [-17.2, 5.9, 0.5, 1.5]]);
+      placeResortProp("kenney-rocks-large", [[21.1, 8.7, 0.7, 0.94], [-28.2, 10.7, 2.1, 0.88]]);
+      placeResortProp("kenney-tree-snow-a", [[15.7, 6.4, 0.5, 1.7], [-23.8, 9.1, 2.2, 1.6], [36.4, 20.6, 1.2, 1.55]]);
+      placeResortProp("kenney-tree-snow-b", [[19.2, 7.7, 2, 1.9], [28.2, 12.1, 1.2, 1.58], [-26.2, 9.5, 0.9, 1.66]]);
+      placeResortProp("quaternius-birch-snow", [[17.1, 9.5, -0.55, 0.92], [-29.5, 13.5, 0.8, 0.84]]);
+      placeResortProp("quaternius-bush-snow", [[14.8, 6.5, 0.1, 0.74], [20.4, 9.9, 1.8, 0.83], [-24.9, 8.4, 0.7, 0.86]]);
+      placeResortProp("quaternius-wood-log", [[-25.7, 4.1, Math.PI / 2, 0.82], [22.2, 10.5, -0.55, 0.78]]);
+    }
+
+    function buildRearValley() {
+      const geometry = new THREE.PlaneGeometry(396, 242, 198, 121);
+      geometry.rotateX(-Math.PI / 2);
+      geometry.translate(0, 0, 129);
+      const positions = geometry.getAttribute("position");
+      const colors = new Float32Array(positions.count * 3);
+      const snow = new THREE.Color(0xeaf0f6);
+      const packedSnow = new THREE.Color(0x9caab5);
+      const color = new THREE.Color();
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i);
+        const z = positions.getZ(i);
+        const roadEdge = Math.abs(x - valleyRoadCenter(z)) + 0.22 * Math.sin(z * 0.9);
+        const road = (1 - THREE.MathUtils.smoothstep(roadEdge, 1.6, 3.8)) *
+          THREE.MathUtils.smoothstep(z, 9, 15) * (1 - THREE.MathUtils.smoothstep(z, 96, 123));
+        positions.setY(i, valleyHeight(x, z));
+        color.copy(snow).lerp(packedSnow, road).toArray(colors, i * 3);
+      }
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      geometry.computeVertexNormals();
+      const material = mat(0xffffff, { vertexColors: true, roughness: 0.94 });
+      shadeAlpineSurface(material, "snow");
+      const valley = new THREE.Mesh(geometry, material);
+      valley.name = "Rear valley and snow road";
+      valley.receiveShadow = true;
+      scene.add(valley);
+
+      const shelter = new THREE.Group();
+      shelter.name = "Valley service hut";
+      shelter.position.set(17, valleyHeight(17, 26) - 0.13, 26);
+      shelter.rotation.y = -0.20;
+      scene.add(shelter);
+      const wood = shopWood(0x694e40, "x", 0.86);
+      const trim = mat(0x37434a, { roughness: 0.85 });
+      const roofSnow = mat(snow, { roughness: 0.94 });
+      const glass = mat(0xf4c987, { emissive: 0xda9447, emissiveIntensity: 0.75, roughness: 0.4 });
+      prop(new THREE.BoxGeometry(4.6, 2.55, 3.1), wood, 0, 1.25, 0, shelter);
+      prop(new THREE.BoxGeometry(0.9, 1.8, 0.08), trim, 1.15, 0.9, -1.57, shelter);
+      prop(new THREE.BoxGeometry(1.16, 0.84, 0.10), trim, -0.85, 1.51, -1.58, shelter);
+      for (const x of [-1.12, -0.58]) {
+        prop(new THREE.BoxGeometry(0.46, 0.65, 0.05), glass, x, 1.51, -1.64, shelter);
+      }
+      for (const side of [-1, 1]) {
+        const roof = prop(new THREE.BoxGeometry(2.83, 0.20, 3.62), trim, side * 1.31, 2.97, 0, shelter);
+        roof.rotation.z = -side * 0.35;
+        const cap = prop(new THREE.BoxGeometry(2.83, 0.12, 3.62), roofSnow, side * 1.33, 3.11, 0, shelter);
+        cap.rotation.z = roof.rotation.z;
+      }
+      const gable = new THREE.Shape();
+      gable.moveTo(-2.28, 0);
+      gable.lineTo(0, 0.84);
+      gable.lineTo(2.28, 0);
+      gable.closePath();
+      prop(new THREE.ExtrudeGeometry(gable, { depth: 3.10, bevelEnabled: false }), wood, 0, 2.51, -1.55, shelter);
+    }
+
+    function dressGarageYard() {
+      const yard = new THREE.Group();
+      yard.name = "Garage wood storage";
+      yard.position.set(-20.5, onTerrain(-20.5, 5.2, -0.35), 5.2);
+      yard.rotation.y = -0.20;
+      scene.add(yard);
+
+      const timber = shopWood(0x735343, "x", 0.92);
+      const snow = mat(0xeaf0f6, { roughness: 0.94 });
+      const post = new THREE.BoxGeometry(0.17, 1.26, 0.17);
+      const rail = new THREE.BoxGeometry(2.74, 0.17, 0.12);
+      const railSnow = new THREE.BoxGeometry(2.74, 0.044, 0.125);
+      for (let i = 0; i < 4; i++) {
+        prop(post, timber, -5.2 + i * 2.6, 0.56, 1.6, yard);
+      }
+      for (const x of [-3.9, -1.3, 1.3]) {
+        prop(rail, timber, x, 0.43, 1.6, yard);
+        prop(rail, timber, x, 0.91, 1.6, yard);
+        prop(railSnow, snow, x, 1.01, 1.6, yard);
+      }
+
+      const log = new THREE.CylinderGeometry(0.16, 0.17, 1.55, 9);
+      log.rotateX(Math.PI / 2);
+      const bark = mat(0x4f3c36, { roughness: 1 });
+      const endGrain = mat(0xad8560, { roughness: 0.95 });
+      for (let row = 0; row < 3; row++) {
+        for (let column = 0; column < 6 - row; column++) {
+          const x = (column - (5 - row) / 2) * 0.31;
+          const z = 0.36 + 0.09 * Math.sin(column * 4.1 + row);
+          prop(log, [bark, endGrain, endGrain], x, 0.19 + row * 0.265, z, yard);
+        }
+      }
+    }
+
     function forestGroves() {
       const random = alpineRandom(187);
       const locations = [
@@ -1540,15 +1679,25 @@
         [-42, -60, 10, 11, 8], [41, -67, 9, 10, 9],
         [-38, -92, 9, 14, 8], [41, -98, 9, 13, 8],
         [-30, -116, 5, 6, 5], [30, -118, 5, 6, 5],
+        [-31, 20, 10, 7, 9], [28, 21, 8, 7, 8],
+        [-24, 38, 13, 10, 13], [11, 40, 13, 8, 12], [45, 37, 12, 13, 12],
+        [-52, 63, 20, 18, 14], [6, 68, 20, 18, 14], [55, 70, 18, 15, 13],
+        [-31, 8, 8, 4, 9], [-47, 20, 11, 12, 12], [-66, 41, 12, 14, 11],
+        [19, 9, 6, 5, 8], [35, 11, 10, 7, 11], [58, 24, 13, 11, 12],
       ];
       return locations.map(function ([gx, gz, dx, dz, count]) {
         const spots = [];
         for (let attempt = 0; attempt < count * 6 && spots.length < count; attempt++) {
           const x = gx + (random() * 2 - 1) * dx;
           const z = gz + (random() * 2 - 1) * dz;
-          if (Math.abs(x) < 26.6 || spots.some(function (s) { return Math.hypot(s.x - x, s.z - z) < 2.8; })) continue;
+          const rear = z > 10;
+          if (rear ? Math.abs(x - valleyRoadCenter(z)) < 4.5 : Math.abs(x) < (z >= 4 ? 15 : 26.6)) continue;
+          if (x > -28 && x < -16 && z > 1 && z < 10) continue;
+          if (rear && Math.abs(x - 17) < 4 && Math.abs(z - 26) < 4) continue;
+          if (spots.some(function (s) { return Math.hypot(s.x - x, s.z - z) < 2.8; })) continue;
           const size = 0.62 + random() * 0.45;
-          spots.push({ x: x, y: onTerrain(x, z, snowY(x, z)) - 0.07, z: z,
+          const ground = rear ? valleyHeight(x, z) : onTerrain(x, z, snowY(x, z));
+          spots.push({ x: x, y: ground - 0.07, z: z,
             yaw: random() * Math.PI * 2, kind: Math.floor(random() * 3), size: size * (0.82 + random() * 0.22),
             height: size * (0.90 + random() * 0.38),
             color: new THREE.Color().setRGB(0.78 + random() * 0.19, 0.82 + random() * 0.17, 0.77 + random() * 0.20) });
@@ -1610,7 +1759,8 @@
       scene.add(detail);
       const random = alpineRandom(409);
       const rock = mat(0xffffff, { vertexColors: true, roughness: 0.95, metalness: 0 });
-      const outcrops = [[-28,-17], [28,-21], [-32,-38], [30,-43], [-29,-64], [30,-72], [-34,-105], [27,-113]];
+      const outcrops = [[-28,-17], [28,-21], [-32,-38], [30,-43], [-29,-64], [30,-72], [-34,-105], [27,-113],
+        [-29,5], [-37,12], [15,5], [25,9], [34,16]];
       for (let variant = 0; variant < 3; variant++) {
         const rocks = [];
         outcrops.forEach(function ([gx, gz], index) {
@@ -1618,7 +1768,8 @@
             const x = gx + Math.sign(gx) * random() * 4.0;
             const z = gz + (random() - 0.5) * 5.2;
             const size = (j === 0 && index % 3 === variant ? 0.88 : 0.20) + random() * 0.59;
-            rocks.push({ x: x, z: z, y: onTerrain(x, z, snowY(x, z)) - size * 0.17,
+            const ground = z > 10 ? valleyHeight(x, z) : onTerrain(x, z, snowY(x, z));
+            rocks.push({ x: x, z: z, y: ground - size * 0.17,
               yaw: random() * Math.PI * 2, size: size, height: size * (0.38 + random() * 0.45) });
           }
         });
@@ -1674,6 +1825,20 @@
       if (!model) return;
       model.position.copy(hillShift);
       scene.add(model);
+      const ridges = [
+        [22, -1, 40, Math.PI + 0.10, 1.22, 0.67],
+        [-26, -4, 17, 1.73, 1.04, 0.43],
+        [20, -4, 26, -1.83, 1.12, 0.50],
+      ];
+      ridges.forEach(function ([x, y, z, yaw, width, height]) {
+        const ridge = model.clone(true);
+        ridge.name = "Distant valley ridge";
+        ridge.position.set(x, y, z);
+        ridge.rotation.y = yaw;
+        ridge.scale.set(width, height, 1);
+        ridge.traverse(function (part) { part.castShadow = false; });
+        scene.add(ridge);
+      });
       fallbackPeaks.visible = false;
       mountainsLoaded = true;
       updateAlpineDistance();
@@ -2761,6 +2926,10 @@
       pottedPlant(SX + 0.12, 4.22, "vine", 0.62, 2.13, 0x3f7f8c);
       shelfBeanie(SX, 2.13, 5.24, 0xb5483a, 0xf1dfc0);
       dressHelmets(model);
+      placeResortProp("ski-boots", [[SX, 3.63, Math.PI / 2, 0.94, 0.93]]);
+      placeResortProp("snowboard-boots", [[SX, 4.88, Math.PI / 2, 0.94, 0.93]]);
+      placeResortProp("ski-helmet", [[SX, 4.83, Math.PI / 2, 0.93, 1.53]]);
+      placeResortProp("ski-poles", [[-3.68, 5.37, Math.PI / 2, 0.94, 0.174]]);
 
       // Гирлянда над витриной (изнутри, под верхней балкой окна).
       hangGarland(-3.75, 3.75, 2.38, 0.22, 6, 0.1);
@@ -3326,6 +3495,8 @@
       model.position.set(7.2, 0, 2.5);
       model.traverse(function (o) {
         const n = o.name || "";
+        // В GLB лицевая сторона надписи обращена к задней стенке шкафа.
+        if (n === "rest_award_cabinet_title") o.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), Math.PI);
         if (/monitor|computer_/.test(n)) o.userData.kind = "computer";
         if (/^rest_bed/.test(n)) o.userData.kind = "bed";
       });
